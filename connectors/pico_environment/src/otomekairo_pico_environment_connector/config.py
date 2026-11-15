@@ -18,11 +18,12 @@ class ConfigError(ValueError):
 class ChangeThreshold:
     steady_delta: float
     rapid_delta: float
+    comparison_interval_seconds: float
 
 
 @dataclass(frozen=True)
 class ChangeDetection:
-    max_gap_seconds: float
+    poll_interval_seconds: float
     channels: dict[str, ChangeThreshold]
 
 
@@ -109,7 +110,7 @@ class RuntimeConfig:
     enabled: bool
     poll_interval_seconds: float
     change_detection: ChangeDetection
-    sensor_wake: SensorWake
+    channel_wakes: dict[str, SensorWake]
 
 
 def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
@@ -118,25 +119,27 @@ def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
     if (source["sensor_source_id"] != config.sensor_source_id or source["producer_client_id"] != config.client_id
             or actual != expected or type(source["enabled"]) is not bool):
         raise ConfigError("registered source, producer or sensor channels do not match the Pico protocol")
-    watcher = _keys(source["watcher"], {"enabled", "poll_interval_seconds", "max_gap_seconds",
-                                      "min_wake_interval_seconds", "request_timeout_seconds", "channels"}, "watcher")
-    if type(watcher["enabled"]) is not bool:
-        raise ConfigError("watcher.enabled must be a boolean")
+    watcher = _keys(source["watcher"], {"poll_interval_seconds", "channels"}, "watcher")
+    poll = _positive(watcher["poll_interval_seconds"], "poll_interval_seconds")
     thresholds = _keys(watcher["channels"], set(CHANNELS), "watcher.channels")
     channel_thresholds = {}
+    channel_wakes = {}
     for channel, values in thresholds.items():
-        _keys(values, {"steady_delta", "rapid_delta"}, f"watcher.channels.{channel}")
+        _keys(values, {"enabled", "comparison_interval_seconds", "steady_delta", "rapid_delta",
+                       "min_wake_interval_seconds", "request_timeout_seconds"}, f"watcher.channels.{channel}")
+        if type(values["enabled"]) is not bool:
+            raise ConfigError("channel enabled must be a boolean")
+        comparison = _positive(values["comparison_interval_seconds"], "comparison_interval_seconds")
+        if comparison < poll:
+            raise ConfigError("comparison_interval_seconds must cover poll_interval_seconds")
         steady = values["steady_delta"]
         if type(steady) not in (int, float) or not math.isfinite(steady) or steady < 0:
             raise ConfigError("steady_delta must be a finite nonnegative number")
         rapid = _positive(values["rapid_delta"], "rapid_delta")
         if steady >= rapid:
             raise ConfigError("steady_delta must be less than rapid_delta")
-        channel_thresholds[channel] = ChangeThreshold(steady, rapid)
-    poll = _positive(watcher["poll_interval_seconds"], "poll_interval_seconds")
-    gap = _positive(watcher["max_gap_seconds"], "max_gap_seconds")
-    if gap < poll:
-        raise ConfigError("max_gap_seconds must cover poll_interval_seconds")
-    return RuntimeConfig(source["enabled"], poll, ChangeDetection(gap, channel_thresholds),
-                         SensorWake(watcher["enabled"], _positive(watcher["min_wake_interval_seconds"], "min_wake_interval_seconds"),
-                                    _positive(watcher["request_timeout_seconds"], "request_timeout_seconds")))
+        channel_thresholds[channel] = ChangeThreshold(steady, rapid, comparison)
+        channel_wakes[channel] = SensorWake(values["enabled"],
+            _positive(values["min_wake_interval_seconds"], "min_wake_interval_seconds"),
+            _positive(values["request_timeout_seconds"], "request_timeout_seconds"))
+    return RuntimeConfig(source["enabled"], poll, ChangeDetection(poll, channel_thresholds), channel_wakes)

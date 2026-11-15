@@ -3888,6 +3888,7 @@ function renderIlluminancePolicy(policy) {
   element("current-dark-lux").value = policy?.dark_lux ?? 10;
   element("current-bright-lux").value = policy?.bright_lux ?? 30;
   illuminanceControlsEnabled();
+  element("current-light-guidance").replaceChildren(sensorReferenceHint("lux"));
 }
 
 function sensorWatcherSources() {
@@ -3907,17 +3908,53 @@ function createSensorWatcher() {
   for (const channel of source.channels) {
     if (channel.kind !== "measurement" || channel.value_type !== "number") continue;
     const [steady, rapid] = initialThresholds[channel.channel_id] ?? [1, 5];
-    channels[channel.channel_id] = {steady_delta: steady, rapid_delta: rapid};
+    channels[channel.channel_id] = {enabled: true, comparison_interval_seconds: 10,
+      steady_delta: steady, rapid_delta: rapid, min_wake_interval_seconds: 120, request_timeout_seconds: 120};
   }
-  source.watcher = {enabled: true, poll_interval_seconds: 10, max_gap_seconds: 30,
-    min_wake_interval_seconds: 120, request_timeout_seconds: 120, channels};
+  source.watcher = {poll_interval_seconds: 10, channels};
   renderSensorWatcher();
 }
 
-const SENSOR_WATCHER_FIELDS = {
-  "poll-interval": "poll_interval_seconds", "max-gap": "max_gap_seconds",
-  "min-wake-interval": "min_wake_interval_seconds", "request-timeout": "request_timeout_seconds",
-};
+function sensorReferenceHint(unit) {
+  const container = document.createElement("div");
+  let paragraphs = [];
+  let sources = [];
+  if (unit === "lux") {
+    paragraphs = [
+      "照度の目安：0 luxは光が届かない状態。月明かりは約0.1〜1 lux、居間の例は約50 lux、オフィス照明の例は320〜500 lux。",
+      "日中の屋外（直射日光を除く）は10,000〜25,000 lux、直射日光は32,000〜130,000 luxが参考例です。用途共通の上限はなく、センサーの位置や向きでも値が変わります。",
+    ];
+    sources = [["Vishayの照度例", "https://wwwlegacy.vishay.com/docs/84154/appnotesensors.pdf"]];
+  } else if (unit === "ppm") {
+    paragraphs = [
+      "CO₂濃度の目安：ppmは100万分の1の割合で、1,000 ppm＝0.1%。屋外の参考値は約430 ppm（2025年の世界平均426.8 ppm）。",
+      "室内の下側の目安は外気濃度、換気を考える上側の目安は概ね1,000 ppm以下です。1,000 ppmを超えたら換気状況を確認する目安になります。",
+    ];
+    sources = [["気象庁の大気中CO₂", "https://www.data.jma.go.jp/ghg/kanshi/ghgp/co2_trend.html"],
+      ["厚生労働省の換気の目安", "https://jsite.mhlw.go.jp/ishikawa-roudoukyoku/content/contents/001210542.pdf"]];
+  }
+  for (const text of paragraphs) {
+    const paragraph = document.createElement("p");
+    paragraph.className = "field-hint";
+    paragraph.textContent = text;
+    container.append(paragraph);
+  }
+  if (sources.length) {
+    const paragraph = document.createElement("p");
+    paragraph.className = "field-hint";
+    paragraph.append("出典：");
+    for (const [label, url] of sources) {
+      const link = document.createElement("a");
+      link.textContent = label;
+      link.href = url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      paragraph.append(link, " ");
+    }
+    container.append(paragraph);
+  }
+  return container;
+}
 
 function renderSensorWatcher() {
   const sources = sensorWatcherSources();
@@ -3928,41 +3965,82 @@ function renderSensorWatcher() {
   const watcher = source?.watcher;
   element("create-sensor-watcher").disabled = !source || Boolean(watcher);
   element("sensor-watcher-settings").disabled = !watcher;
-  element("sensor-watcher-enabled").checked = watcher?.enabled === true;
-  for (const [id, key] of Object.entries(SENSOR_WATCHER_FIELDS)) element(`sensor-watcher-${id}`).value = watcher?.[key] ?? "";
-  const container = element("sensor-watcher-thresholds");
+  element("sensor-watcher-poll-interval").value = watcher?.poll_interval_seconds ?? "";
+  const container = element("sensor-watcher-channels");
   container.replaceChildren();
   if (!watcher) return;
   for (const channel of source.channels) {
     if (!Object.hasOwn(watcher.channels, channel.channel_id)) continue;
-    for (const [key, title] of [["steady_delta", "ほぼ同じ"], ["rapid_delta", "急変"]]) {
+    const settings = watcher.channels[channel.channel_id];
+    const fieldset = document.createElement("fieldset");
+    fieldset.className = "settings-group";
+    const legend = document.createElement("legend");
+    legend.textContent = `${channel.display_name} Watcher`;
+    const list = document.createElement("div");
+    list.className = "settings-list";
+    const checkboxLabel = document.createElement("label");
+    checkboxLabel.className = "checkbox-field";
+    checkboxLabel.textContent = "このセンサーの急変によるwakeを有効にする";
+    const enabled = document.createElement("input");
+    enabled.type = "checkbox";
+    enabled.checked = settings.enabled;
+    enabled.dataset.channel = channel.channel_id;
+    enabled.dataset.setting = "enabled";
+    checkboxLabel.append(enabled);
+    list.append(checkboxLabel);
+    for (const [key, title, unit] of [
+      ["comparison_interval_seconds", "比較する時間差", "秒前"],
+      ["steady_delta", "ほぼ同じとする差", channel.unit],
+      ["rapid_delta", "急変とする差", channel.unit],
+      ["min_wake_interval_seconds", "最小wake間隔", "秒"],
+      ["request_timeout_seconds", "wakeタイムアウト", "秒"],
+    ]) {
       const row = document.createElement("div");
       row.className = "setting-row";
       const label = document.createElement("label");
       const input = document.createElement("input");
-      input.id = `sensor-threshold-${container.children.length}`;
+      input.id = `sensor-setting-${container.children.length}-${key}`;
       label.htmlFor = input.id;
-      label.textContent = `${channel.display_name}・${title}（${channel.unit}）:`;
+      label.textContent = `${title}:`;
       input.type = "number";
       input.className = "field-width-short";
-      input.min = "0";
+      input.min = key === "steady_delta" ? "0" : "0.1";
       input.step = "any";
-      input.value = watcher.channels[channel.channel_id][key];
+      input.value = settings[key];
       input.dataset.channel = channel.channel_id;
-      input.dataset.threshold = key;
-      row.append(label, input);
-      container.append(row);
+      input.dataset.setting = key;
+      const suffix = document.createElement("span");
+      suffix.textContent = unit;
+      const control = document.createElement("div");
+      control.className = "inline-suffix-control";
+      control.append(input, suffix);
+      row.append(label, control);
+      list.append(row);
     }
+    const hint = document.createElement("p");
+    hint.className = "field-hint";
+    hint.textContent = "指定した時間前に最も近い測定値と比較します。必要な履歴がそろうまでは比較待ちになります。通知間隔はこのセンサーだけに適用します。";
+    list.append(hint, sensorReferenceHint(channel.unit));
+    if (channel.unit === "lux" || channel.unit === "ppm") {
+      const deltaHint = document.createElement("p");
+      deltaHint.className = "field-hint";
+      deltaHint.textContent = channel.unit === "lux"
+        ? "差の例：50→150 luxは100 luxの変化です。急変の設定値には照度そのものではなく差を指定します。"
+        : "差の例：600→900 ppmは300 ppmの変化です。急変の設定値には濃度の上限ではなく差を指定します。";
+      list.append(deltaHint);
+    }
+    fieldset.append(legend, list);
+    container.append(fieldset);
   }
 }
 
 function syncSensorWatcher() {
   const source = selectedSensorWatcherSource();
   if (!source?.watcher) return;
-  source.watcher.enabled = boolValue("sensor-watcher-enabled");
-  for (const [id, key] of Object.entries(SENSOR_WATCHER_FIELDS)) source.watcher[key] = requiredNumber(`sensor-watcher-${id}`);
-  for (const input of element("sensor-watcher-thresholds").querySelectorAll("input")) {
-    source.watcher.channels[input.dataset.channel][input.dataset.threshold] = requiredNumber(input.id);
+  source.watcher.poll_interval_seconds = requiredNumber("sensor-watcher-poll-interval");
+  for (const input of element("sensor-watcher-channels").querySelectorAll("input")) {
+    source.watcher.channels[input.dataset.channel][input.dataset.setting] =
+      input.type === "checkbox" ? input.checked : requiredNumber(input.id);
   }
 }
 

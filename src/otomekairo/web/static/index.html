@@ -901,6 +901,7 @@
                     <span>lux以上</span>
                   </div>
                 </div>
+                <div id="current-light-guidance"></div>
                 <p class="field-hint">両照度の間では直前の明暗を維持します。起動時は明状態です。照度が利用できない間は自動の定期思考を保留します。</p>
                 <div class="setting-row">
                   <label for="current-thinking-level">発話頻度:</label>
@@ -1244,31 +1245,15 @@
               <button type="button" id="create-sensor-watcher" class="plain-button">監視設定を作成</button>
             </div>
             <fieldset id="sensor-watcher-settings" class="settings-group">
-              <legend>環境センサーWatcher</legend>
+              <legend>センサー共通の取得設定</legend>
               <div class="settings-list">
-                <label class="checkbox-field">全項目の急変による即時wakeを有効にする
-                  <input id="sensor-watcher-enabled" type="checkbox">
-                </label>
                 <div class="setting-row">
                   <label for="sensor-watcher-poll-interval">取得間隔（秒）:</label>
                   <input id="sensor-watcher-poll-interval" class="field-width-short" type="number" min="0.1" step="any">
                 </div>
-                <div class="setting-row">
-                  <label for="sensor-watcher-max-gap">比較できる最大時間差（秒）:</label>
-                  <input id="sensor-watcher-max-gap" class="field-width-short" type="number" min="0.1" step="any">
-                </div>
-                <div class="setting-row">
-                  <label for="sensor-watcher-min-wake-interval">最小wake間隔（秒）:</label>
-                  <input id="sensor-watcher-min-wake-interval" class="field-width-short" type="number" min="0.1" step="any">
-                </div>
-                <div class="setting-row">
-                  <label for="sensor-watcher-request-timeout">wakeタイムアウト（秒）:</label>
-                  <input id="sensor-watcher-request-timeout" class="field-width-short" type="number" min="0.1" step="any">
-                </div>
-                <div id="sensor-watcher-thresholds"></div>
-                <p class="field-hint">前回値との差で分類します。同時の急変はまとめて通知し、同じ方向の急変が続く間は重複通知を抑えます。通知待ち中の根拠は項目ごとに保持します。</p>
               </div>
             </fieldset>
+            <div id="sensor-watcher-channels"></div>
           </section>
 
           <section class="tab-page" data-page="api">

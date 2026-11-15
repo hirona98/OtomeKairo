@@ -217,7 +217,9 @@ def test_firmware_crc_failure_affects_only_the_device_channels():
 
 def test_runtime_settings_are_refreshed_and_comparison_restarts_without_process_restart(config, pico_runtime, monkeypatch):
     updated = replace(pico_runtime, poll_interval_seconds=60,
-                      change_detection=replace(pico_runtime.change_detection, max_gap_seconds=90))
+                      change_detection=replace(pico_runtime.change_detection, poll_interval_seconds=60,
+                          channels={key: replace(value, comparison_interval_seconds=60)
+                                    for key, value in pico_runtime.change_detection.channels.items()}))
     versions = iter([pico_runtime, pico_runtime, updated])
     reports = []
 

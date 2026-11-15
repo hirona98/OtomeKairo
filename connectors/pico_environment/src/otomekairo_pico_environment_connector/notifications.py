@@ -10,32 +10,36 @@ from .config import SensorWake
 class SensorNotifier:
     """One active wake and one pending batch, retaining the latest trigger per channel."""
 
-    def __init__(self, config: SensorWake, send: Callable[[dict[str, Any], SensorWake], None]):
+    def __init__(self, config: dict[str, SensorWake], send: Callable[[dict[str, Any], float], None]):
         self.config = config
         self.send = send
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pico-sensor-wake")
         self.future: Future | None = None
         self.pending: dict[str, Any] | None = None
-        self.last_started: float | None = None
+        self.last_started: dict[str, float] = {}
         self.rapid_directions: dict[str, int] = {}
 
-    def configure(self, config: SensorWake) -> None:
+    def configure(self, config: dict[str, SensorWake], *, reset_channels: set[str]) -> None:
+        changed = reset_channels | {channel for channel in config if self.config.get(channel) != config[channel]}
         self.config = config
-        self.pending = None
-        self.rapid_directions.clear()
+        for channel in changed:
+            self.rapid_directions.pop(channel, None)
+            if self.pending is not None:
+                self.pending["samples"].pop(channel, None)
+        if self.pending is not None and not self.pending["samples"]:
+            self.pending = None
 
     def observe(self, report: dict[str, Any] | None, *, now: float) -> None:
-        if self.future is not None and self.future.done():
-            self.future.result()
-            self.future = None
-        if report is None or not self.config.enabled:
+        if report is None:
             self.pending = None
             self.rapid_directions.clear()
+            self.flush(now=now)
             return
         for sample in report["samples"]:
             channel = sample["channel_id"]
             direction = None
-            if sample["status"] == "succeeded" and sample["payload"]["change"]["pattern"] == "rapid_change":
+            if (self.config[channel].enabled and sample["status"] == "succeeded"
+                    and sample["payload"]["change"]["pattern"] == "rapid_change"):
                 direction = 1 if sample["payload"]["change"]["delta"] > 0 else -1
                 if direction != self.rapid_directions.get(channel):
                     if self.pending is None:
@@ -46,12 +50,27 @@ class SensorNotifier:
                 self.rapid_directions.pop(channel, None)
             else:
                 self.rapid_directions[channel] = direction
-        if (self.pending is not None and self.future is None
-                and (self.last_started is None or now - self.last_started >= self.config.min_interval_seconds)):
-            event = {**self.pending, "samples": list(self.pending["samples"].values())}
+        self.flush(now=now)
+
+    def flush(self, *, now: float) -> None:
+        if self.future is not None and self.future.done():
+            self.future.result()
+            self.future = None
+        if self.pending is None or self.future is not None:
+            return
+        ready = {channel: sample for channel, sample in self.pending["samples"].items()
+                 if channel not in self.last_started
+                 or now - self.last_started[channel] >= self.config[channel].min_interval_seconds}
+        if not ready:
+            return
+        event = {**self.pending, "samples": list(ready.values())}
+        timeout = max(self.config[channel].request_timeout_seconds for channel in ready)
+        for channel in ready:
+            del self.pending["samples"][channel]
+            self.last_started[channel] = now
+        if not self.pending["samples"]:
             self.pending = None
-            self.last_started = now
-            self.future = self.executor.submit(self.send, event, self.config)
+        self.future = self.executor.submit(self.send, event, timeout)
 
     def close(self) -> None:
         self.executor.shutdown(wait=True, cancel_futures=True)

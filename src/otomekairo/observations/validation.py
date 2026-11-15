@@ -91,20 +91,21 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
 
 def validate_sensor_watcher(value: Any, channels: list[dict[str, Any]]) -> None:
     code = "invalid_sensor_watcher"
-    watcher = exact_fields(value, {"enabled", "poll_interval_seconds", "max_gap_seconds",
-                                   "min_wake_interval_seconds", "request_timeout_seconds", "channels"}, code)
-    if type(watcher["enabled"]) is not bool:
-        raise ObservationError(code, "Watcher enabled must be a boolean.")
-    for key in ("poll_interval_seconds", "max_gap_seconds", "min_wake_interval_seconds", "request_timeout_seconds"):
-        finite_number(watcher[key], code, minimum=0, strict=True)
-    if watcher["max_gap_seconds"] < watcher["poll_interval_seconds"]:
-        raise ObservationError(code, "Comparison gap must cover the polling interval.")
+    watcher = exact_fields(value, {"poll_interval_seconds", "channels"}, code)
+    finite_number(watcher["poll_interval_seconds"], code, minimum=0, strict=True)
     numeric = {c["channel_id"] for c in channels if c["kind"] == "measurement" and c["value_type"] == "number"}
     if not numeric:
         raise ObservationError(code, "A sensor watcher requires numeric channels.")
     thresholds = exact_fields(watcher["channels"], numeric, code)
     for raw in thresholds.values():
-        exact_fields(raw, {"steady_delta", "rapid_delta"}, code)
+        exact_fields(raw, {"enabled", "comparison_interval_seconds", "steady_delta", "rapid_delta",
+                           "min_wake_interval_seconds", "request_timeout_seconds"}, code)
+        if type(raw["enabled"]) is not bool:
+            raise ObservationError(code, "Channel wake enabled must be a boolean.")
+        for key in ("comparison_interval_seconds", "min_wake_interval_seconds", "request_timeout_seconds"):
+            finite_number(raw[key], code, minimum=0, strict=True)
+        if raw["comparison_interval_seconds"] < watcher["poll_interval_seconds"]:
+            raise ObservationError(code, "Comparison interval must cover the polling interval.")
         finite_number(raw["steady_delta"], code, minimum=0)
         finite_number(raw["rapid_delta"], code, minimum=0, strict=True)
         if raw["steady_delta"] >= raw["rapid_delta"]:

@@ -1,25 +1,37 @@
 {
-  "enabled": true,
   "poll_interval_seconds": 10,
-  "max_gap_seconds": 30,
-  "min_wake_interval_seconds": 120,
-  "request_timeout_seconds": 120,
   "channels": {
     "temperature": {
       "steady_delta": 0.1,
-      "rapid_delta": 0.5
+      "rapid_delta": 0.5,
+      "enabled": true,
+      "comparison_interval_seconds": 10,
+      "min_wake_interval_seconds": 120,
+      "request_timeout_seconds": 120
     },
     "humidity": {
       "steady_delta": 1,
-      "rapid_delta": 5
+      "rapid_delta": 5,
+      "enabled": true,
+      "comparison_interval_seconds": 10,
+      "min_wake_interval_seconds": 120,
+      "request_timeout_seconds": 120
     },
     "illuminance": {
       "steady_delta": 10,
-      "rapid_delta": 100
+      "rapid_delta": 100,
+      "enabled": true,
+      "comparison_interval_seconds": 10,
+      "min_wake_interval_seconds": 120,
+      "request_timeout_seconds": 120
     },
     "co2": {
       "steady_delta": 30,
-      "rapid_delta": 300
+      "rapid_delta": 300,
+      "enabled": true,
+      "comparison_interval_seconds": 10,
+      "min_wake_interval_seconds": 120,
+      "request_timeout_seconds": 120
     }
   }
 }

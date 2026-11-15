@@ -26,9 +26,10 @@ def setup(tmp_path):
         'enabled': True, 'place_ref': None, 'source_owner': 'self', 'max_age_seconds': 120,
         'channels': [{'channel_id': 'illuminance', 'display_name': '照度', 'kind': 'measurement',
                       'value_type': 'number', 'unit': 'lux'}],
-        'watcher': {'enabled': True, 'poll_interval_seconds': 10, 'max_gap_seconds': 30,
-                    'min_wake_interval_seconds': 120, 'request_timeout_seconds': 120,
-                    'channels': {'illuminance': {'steady_delta': 10, 'rapid_delta': 100}}}}]}
+        'watcher': {'poll_interval_seconds': 10,
+                    'channels': {'illuminance': {'enabled': True, 'comparison_interval_seconds': 10,
+                      'steady_delta': 10, 'rapid_delta': 100,
+                      'min_wake_interval_seconds': 120, 'request_timeout_seconds': 120}}}}]}
     service.replace_environment_editor_state(token, environment)
     policy = {'mode': 'interval', 'interval_seconds': 300, 'illuminance': {
         'sensor_source_id': 'sensor_source:room', 'channel_id': 'illuminance',
@@ -136,10 +137,10 @@ def test_lux_source_must_be_explicit_and_cannot_be_removed_while_referenced(setu
     assert interval(setup)['interval_seconds'] == 300
 
 
-@pytest.mark.parametrize('key,value', [('enabled', 'true'), ('max_gap_seconds', 1), ('request_timeout_seconds', 0)])
+@pytest.mark.parametrize('key,value', [('enabled', 'true'), ('comparison_interval_seconds', 1), ('request_timeout_seconds', 0)])
 def test_sensor_watcher_validation(setup, key, value):
     environment = deepcopy(setup[2])
-    environment['sensor_sources'][0]['watcher'][key] = value
+    environment['sensor_sources'][0]['watcher']['channels']['illuminance'][key] = value
     with pytest.raises(ObservationError) as caught:
         validate_environment_config(environment, camera_sources={})
     assert caught.value.code == 'invalid_sensor_watcher'
@@ -148,11 +149,11 @@ def test_sensor_watcher_validation(setup, key, value):
 def test_watcher_settings_persist_without_invalidating_current_reading(setup):
     service, token, environment, _ = setup
     measure(setup, 5)
-    environment['sensor_sources'][0]['watcher']['min_wake_interval_seconds'] = 300
+    environment['sensor_sources'][0]['watcher']['channels']['illuminance']['min_wake_interval_seconds'] = 300
     service.replace_environment_editor_state(token, environment)
     assert interval(setup)['interval_seconds'] == 1800
     response = service.get_sensor_runtime_config(token, 'sensor_source:room')
-    assert response['sensor_source']['watcher']['min_wake_interval_seconds'] == 300
+    assert response['sensor_source']['watcher']['channels']['illuminance']['min_wake_interval_seconds'] == 300
     with pytest.raises(ServiceError):
         service.get_sensor_runtime_config('wrong', 'sensor_source:room')
     with pytest.raises(ServiceError) as caught:
@@ -173,3 +174,41 @@ def test_sensor_runtime_http_route():
     handler._dispatch('GET')
     call.assert_called_once_with('fixture-token', 'sensor_source:room')
     handler._write_success.assert_called_once_with(200, {'sensor_source': {}})
+
+
+def test_independent_channel_times_survive_config_save_and_runtime_read(setup):
+    service, token, environment, _ = setup
+    source = environment['sensor_sources'][0]
+    source['channels'].append({'channel_id': 'co2', 'display_name': 'CO₂濃度', 'kind': 'measurement',
+                               'value_type': 'number', 'unit': 'ppm'})
+    source['watcher']['channels']['co2'] = {
+        'enabled': False, 'comparison_interval_seconds': 300,
+        'steady_delta': 30, 'rapid_delta': 300,
+        'min_wake_interval_seconds': 600, 'request_timeout_seconds': 90}
+    response = service.replace_environment_editor_state(token, environment)
+    assert response == environment
+    runtime = service.get_sensor_runtime_config(token, source['sensor_source_id'])['sensor_source']['watcher']
+    assert runtime['poll_interval_seconds'] == 10
+    assert runtime['channels']['illuminance']['comparison_interval_seconds'] == 10
+    assert runtime['channels']['co2']['comparison_interval_seconds'] == 300
+    assert runtime['channels']['illuminance']['min_wake_interval_seconds'] == 120
+    assert runtime['channels']['co2']['min_wake_interval_seconds'] == 600
+    assert runtime['channels']['co2']['enabled'] is False
+
+
+@pytest.mark.parametrize('key,value', [('comparison_interval_seconds', True), ('comparison_interval_seconds', float('inf')),
+                                     ('min_wake_interval_seconds', 0), ('request_timeout_seconds', 0)])
+def test_per_channel_time_values_must_be_finite_positive_numbers(setup, key, value):
+    service, token, environment, _ = setup
+    environment['sensor_sources'][0]['watcher']['channels']['illuminance'][key] = value
+    with pytest.raises(ServiceError) as caught:
+        service.replace_environment_editor_state(token, environment)
+    assert caught.value.error_code == 'invalid_sensor_watcher'
+
+
+def test_old_shared_timing_fields_are_rejected(setup):
+    service, token, environment, _ = setup
+    environment['sensor_sources'][0]['watcher']['max_gap_seconds'] = 30
+    with pytest.raises(ServiceError) as caught:
+        service.replace_environment_editor_state(token, environment)
+    assert caught.value.error_code == 'invalid_sensor_watcher'

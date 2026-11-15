@@ -178,8 +178,8 @@ def run(config: Config, *, once: bool = False) -> int:
             logging.warning("%s; retrying the same server for runtime settings", exc)
             time.sleep(10)
     tracker = ChangeTracker(runtime.change_detection)
-    notifier = SensorNotifier(runtime.sensor_wake, lambda event, wake: notify_sensor_changes(
-        config, api, event, timeout_seconds=wake.request_timeout_seconds))
+    notifier = SensorNotifier(runtime.channel_wakes, lambda event, timeout: notify_sensor_changes(
+        config, api, event, timeout_seconds=timeout))
     try:
         next_sample_at = 0.0
         while True:
@@ -187,11 +187,12 @@ def run(config: Config, *, once: bool = False) -> int:
             try:
                 updated = api.runtime_config()
                 if updated != runtime:
-                    tracker = ChangeTracker(updated.change_detection)
-                    notifier.configure(updated.sensor_wake)
+                    changed = tracker.configure(updated.change_detection)
+                    notifier.configure(updated.channel_wakes, reset_channels=changed)
                     runtime = updated
                     next_sample_at = 0.0
                 if not once and started < next_sample_at:
+                    notifier.flush(now=time.monotonic())
                     time.sleep(min(10, next_sample_at - started))
                     continue
                 payload = poll_once(config, api, tracker, runtime)
