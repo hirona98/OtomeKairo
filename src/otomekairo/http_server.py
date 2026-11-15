@@ -1424,6 +1424,13 @@ class OtomeKairoHandler(BaseHTTPRequestHandler):
                 self.server.service.replace_avatar_speech_editor_state(token, payload),
             )
             return
+        if method == "GET" and path == "/ui/api/config/environment/editor-state":
+            self._write_success(HTTPStatus.OK, self.server.service.get_environment_editor_state(token))
+            return
+        if method == "PUT" and path == "/ui/api/config/environment/editor-state":
+            payload = self._read_json_body()
+            self._write_success(HTTPStatus.OK, self.server.service.replace_environment_editor_state(token, payload))
+            return
         if method == "GET" and path == "/ui/api/config/camera-sources/editor-state":
             self._write_success(HTTPStatus.OK, self.server.service.get_camera_sources_editor_state(token))
             return

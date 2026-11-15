@@ -82,6 +82,26 @@ class WebUiHttpBoundaryTests(unittest.TestCase):
         self.assertIn("application/json", headers["Content-Type"])
         self.assertTrue(payload["ok"])
 
+    def test_web_ui_environment_settings_round_trip(self) -> None:
+        path = "/ui/api/config/environment/editor-state"
+        status, _, body = self.request(path)
+        payload = json.loads(body)
+        self.assertEqual(status, 200)
+        definition = payload["data"]
+        definition["image_max_age_seconds"] = 180
+        connection = http.client.HTTPConnection(self.host, self.port, timeout=5)
+        try:
+            connection.request("PUT", path, body=json.dumps(definition),
+                               headers={"Content-Type": "application/json"})
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(json.loads(response.read()), {"ok": True, "data": definition})
+        finally:
+            connection.close()
+        status, _, body = self.request(path)
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["data"], definition)
+
     def test_web_ui_manual_background_thinking_route(self) -> None:
         result = {"cycle_id": "cycle:test", "result_kind": "noop"}
         with patch.object(
