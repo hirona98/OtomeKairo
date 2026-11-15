@@ -3363,7 +3363,7 @@ function renderPeriodicThoughtTopics() {
   const topic = arrayById(topics, "topic_id", state.selectedPeriodicThoughtTopicId);
   element("periodic-thought-topic-enabled").checked = topic?.enabled === true;
   element("periodic-thought-topic-id").value = topic?.topic_id || "";
-  element("periodic-thought-topic-min-periodic-thinking-interval").value = topic?.min_periodic_thinking_interval_seconds || 3600;
+  element("periodic-thought-topic-min-periodic-thinking-interval").value = (topic?.min_periodic_thinking_interval_seconds ?? 3600) / 60;
   element("periodic-thought-topic-summary").value = topic?.topic_summary || "";
 }
 
@@ -3378,12 +3378,7 @@ function syncPeriodicThoughtTopics() {
   }
   topic.enabled = boolValue("periodic-thought-topic-enabled");
   topic.topic_id = textValue("periodic-thought-topic-id");
-  topic.min_periodic_thinking_interval_seconds = boundedIntValue(
-    "periodic-thought-topic-min-periodic-thinking-interval",
-    "最小定期思考間隔",
-    1,
-    31536000,
-  );
+  topic.min_periodic_thinking_interval_seconds = minutesToSeconds("periodic-thought-topic-min-periodic-thinking-interval", 31536000);
   topic.topic_summary = textValue("periodic-thought-topic-summary");
   state.selectedPeriodicThoughtTopicId = topic.topic_id;
 }
@@ -3422,7 +3417,7 @@ function renderCurrent() {
   syncConversationDisplayNameEditFromSelection();
   element("current-thinking-level").value = state.editor.current.thinking_speech_level ?? 5;
   element("current-wake-enabled").checked = wakePolicy.mode === "interval";
-  element("current-wake-interval").value = wakePolicy.interval_seconds;
+  element("current-wake-interval").value = wakePolicy.interval_seconds / 60;
   renderIlluminancePolicy(wakePolicy.illuminance);
   element("current-wake-desktop-observation").checked =
     observations.some((observation) => isDesktopWakeObservation(observation));
@@ -3571,17 +3566,14 @@ function syncCurrent() {
   }
   state.editor.current.wake_policy = {
     mode: element("current-wake-enabled").checked ? "interval" : "disabled",
-    interval_seconds: intValue(
-      "current-wake-interval",
-      DEFAULT_WAKE_INTERVAL_SECONDS,
-    ),
+    interval_seconds: minutesToSeconds("current-wake-interval"),
   };
   if (boolValue("current-light-enabled")) {
     const source = picoSensorSource();
     if (!source) throw new Error("センサーが登録されていません。");
     state.editor.current.wake_policy.illuminance = {
       sensor_source_id: source.sensor_source_id, channel_id: "illuminance",
-      dark_interval_seconds: requiredNumber("current-dark-interval"),
+      dark_interval_seconds: minutesToSeconds("current-dark-interval"),
       dark_lux: requiredNumber("current-dark-lux"),
       bright_lux: requiredNumber("current-bright-lux"),
     };
@@ -3855,6 +3847,15 @@ function syncCamera() {
   }
 }
 
+function minutesToSeconds(id, max = Number.MAX_SAFE_INTEGER) {
+  const seconds = requiredNumber(id) * 60;
+  const rounded = Math.round(seconds);
+  if (rounded < 1 || rounded > max || Math.abs(seconds - rounded) > 1e-7) {
+    throw new Error("間隔は1秒以上で、秒単位に換算できる値を入力してください。");
+  }
+  return rounded;
+}
+
 function requiredNumber(id) {
   const value = element(id).value.trim();
   if (!value || !Number.isFinite(Number(value))) throw new Error("設定値には数値を入力してください。");
@@ -3871,7 +3872,7 @@ function illuminanceControlsEnabled() {
 function renderIlluminancePolicy(policy) {
   element("current-light-enabled").disabled = !picoSensorSource();
   element("current-light-enabled").checked = Boolean(policy);
-  element("current-dark-interval").value = policy?.dark_interval_seconds ?? 1800;
+  element("current-dark-interval").value = (policy?.dark_interval_seconds ?? 1800) / 60;
   element("current-dark-lux").value = policy?.dark_lux ?? 10;
   element("current-bright-lux").value = policy?.bright_lux ?? 30;
   illuminanceControlsEnabled();
