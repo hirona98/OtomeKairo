@@ -5,13 +5,13 @@
       "steady_delta": 0.1,
       "rapid_delta": 0.5,
       "enabled": true,
-      "comparison_interval_seconds": 10
+      "comparison_interval_seconds": 60
     },
     "humidity": {
       "steady_delta": 1,
       "rapid_delta": 5,
       "enabled": true,
-      "comparison_interval_seconds": 10
+      "comparison_interval_seconds": 30
     },
     "illuminance": {
       "steady_delta": 10,
@@ -23,7 +23,7 @@
       "steady_delta": 30,
       "rapid_delta": 300,
       "enabled": true,
-      "comparison_interval_seconds": 10
+      "comparison_interval_seconds": 60
     }
   }
 }

@@ -33,6 +33,9 @@ def pico_runtime(config):
               "enabled": True, "watcher": json.loads((CONNECTOR / "watcher.example.json").read_text()),
               "channels": [{"channel_id": channel, "kind": "measurement", "value_type": "number", "unit": unit}
                            for channel, unit in {"temperature": "degC", "humidity": "%", "illuminance": "lux", "co2": "ppm"}.items()]}
+    # Exercise classification boundaries with a uniform ten-second window.
+    for settings in source["watcher"]["channels"].values():
+        settings["comparison_interval_seconds"] = 10
     return parse_runtime_config(source, config)
 
 

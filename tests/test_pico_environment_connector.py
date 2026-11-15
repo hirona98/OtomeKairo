@@ -278,4 +278,6 @@ def test_new_config_database_is_ready_for_pico_runtime_without_ui_setup(config, 
     runtime = parse_runtime_config(source, config)
     assert not runtime.enabled
     assert set(runtime.channel_wakes) == set(protocol.CHANNELS)
-    assert all(wake.enabled and wake.request_timeout_seconds == 15 for wake in runtime.channel_wakes.values())
+    assert all(wake.enabled for wake in runtime.channel_wakes.values())
+    assert {key: value.request_timeout_seconds for key, value in runtime.channel_wakes.items()} == {
+        'temperature': 90, 'humidity': 45, 'illuminance': 15, 'co2': 90}

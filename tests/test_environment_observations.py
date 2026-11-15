@@ -332,7 +332,9 @@ def test_fresh_install_exposes_ready_sensor_watcher_and_preserves_edits(tmp_path
     watcher = service.get_sensor_runtime_config(token, source['sensor_source_id'])['sensor_source']['watcher']
     assert watcher['poll_interval_seconds'] == 10
     assert set(watcher['channels']) == {'temperature', 'humidity', 'illuminance', 'co2'}
-    assert all(c['enabled'] and c['comparison_interval_seconds'] == 10 for c in watcher['channels'].values())
+    assert all(c['enabled'] for c in watcher['channels'].values())
+    assert {key: value['comparison_interval_seconds'] for key, value in watcher['channels'].items()} == {
+        'temperature': 60, 'humidity': 30, 'illuminance': 10, 'co2': 60}
     source['enabled'] = True
     source['watcher']['channels']['temperature']['comparison_interval_seconds'] = 300
     service.replace_environment_editor_state(token, definition)

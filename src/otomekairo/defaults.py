@@ -183,10 +183,10 @@ def build_default_periodic_thought_topics() -> list[dict]:
 
 def build_default_pico_sensor_source() -> dict:
     channels = (
-        ("temperature", "室温（SHT41）", "degC", 0.1, 0.5),
-        ("humidity", "相対湿度（SHT41）", "%", 1, 5),
-        ("illuminance", "照度（VEML7700）", "lux", 10, 100),
-        ("co2", "CO₂濃度（SCD4x）", "ppm", 30, 300),
+        ("temperature", "室温（SHT41）", "degC", 0.1, 0.5, 60),
+        ("humidity", "相対湿度（SHT41）", "%", 1, 5, 30),
+        ("illuminance", "照度（VEML7700）", "lux", 10, 100, 10),
+        ("co2", "CO₂濃度（SCD4x）", "ppm", 30, 300, 60),
     )
     return {
         "sensor_source_id": DEFAULT_PICO_SENSOR_SOURCE_ID,
@@ -198,12 +198,12 @@ def build_default_pico_sensor_source() -> dict:
         "max_age_seconds": 120,
         "channels": [{"channel_id": channel, "display_name": label, "kind": "measurement",
                       "value_type": "number", "unit": unit}
-                     for channel, label, unit, _, _ in channels],
+                     for channel, label, unit, _, _, _ in channels],
         "watcher": {
             "poll_interval_seconds": 10,
-            "channels": {channel: {"enabled": True, "comparison_interval_seconds": 10,
+            "channels": {channel: {"enabled": True, "comparison_interval_seconds": comparison,
                                    "steady_delta": steady, "rapid_delta": rapid}
-                         for channel, _, _, steady, rapid in channels},
+                         for channel, _, _, steady, rapid, comparison in channels},
         },
     }
 
