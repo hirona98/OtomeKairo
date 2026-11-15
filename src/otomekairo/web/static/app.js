@@ -10,6 +10,8 @@ const state = {
   // 全端末共通のデスクトップ取得方針。
   desktopCaptureSettings: null,
   camera: null,
+  environment: null,
+  selectedSensorWatcherSourceId: "",
   mcp: null,
   agentSkills: null,
   agentSkillInspection: null,
@@ -963,6 +965,15 @@ function renderDashboardWorld() {
     }));
   }
 
+  const interval = detail.wake_runtime_state?.periodic_thinking_interval;
+  if (interval?.light_state) {
+    items.push(createDashboardItem({
+      title: "定期思考 · 照度連動",
+      body: interval.reason_summary || `${interval.light_state === "dark" ? "暗" : "明"}状態・${interval.lux} lux・間隔 ${interval.interval_seconds} 秒`,
+      badge: interval.reason_summary ? "保留" : (interval.light_state === "dark" ? "暗" : "明"),
+      badgeKind: interval.reason_summary ? "error" : "",
+    }));
+  }
   for (const observation of (detail.wake_policy_observations || []).slice(0, 6)) {
     if (!observation.enabled && !observation.last_summary && !observation.last_status) {
       continue;
@@ -2463,6 +2474,7 @@ async function loadSettingsDrafts() {
       audioOutputDevices,
       speakers,
       conversationDisplayNames,
+      environment,
     ] = await Promise.all([
       apiRequest("/ui/api/config/editor-state"),
       apiRequest("/ui/api/config/avatar-speech/editor-state"),
@@ -2475,6 +2487,7 @@ async function loadSettingsDrafts() {
       apiRequest("/ui/api/audio/output-devices"),
       apiRequest("/ui/api/audio/speakers"),
       apiRequest("/ui/api/config/conversation-display-names"),
+      apiRequest("/ui/api/config/environment/editor-state"),
     ]);
     let consoleClient = null;
     try {
@@ -2497,6 +2510,7 @@ async function loadSettingsDrafts() {
       desktopCaptureSettings.desktop_capture,
     );
     state.camera = clone(camera);
+    state.environment = clone(environment);
     state.mcp = clone(mcp);
     state.agentSkills = clone(agentSkills);
     state.agentSkillInspection = clone(agentSkillInspection);
@@ -2596,6 +2610,10 @@ async function saveSettings({ closeAfterSave = false } = {}) {
       method: "PUT",
       body: JSON.stringify(state.camera),
     });
+    const environment = await apiRequest("/ui/api/config/environment/editor-state", {
+      method: "PUT",
+      body: JSON.stringify(state.environment),
+    });
     const mcp = await apiRequest("/ui/api/config/mcp-servers/editor-state", {
       method: "PUT",
       body: JSON.stringify(state.mcp),
@@ -2630,6 +2648,7 @@ async function saveSettings({ closeAfterSave = false } = {}) {
     state.editor = clone(editor);
     state.avatarSpeech = clone(avatarSpeech);
     state.camera = clone(camera);
+    state.environment = clone(environment);
     state.mcp = clone(mcp);
     state.agentSkills = clone(agentSkills);
     state.agentSkillInspection = clone(await apiRequest("/ui/api/agent-skills"));
@@ -2654,7 +2673,7 @@ async function saveSettings({ closeAfterSave = false } = {}) {
 }
 
 function renderSettings() {
-  if (!state.editor || !state.avatarSpeech || !state.camera || !state.mcp || !state.agentSkills) {
+  if (!state.editor || !state.avatarSpeech || !state.camera || !state.environment || !state.mcp || !state.agentSkills) {
     return;
   }
   renderAvatar();
@@ -3405,6 +3424,7 @@ function renderCurrent() {
   element("current-thinking-level").value = state.editor.current.thinking_speech_level ?? 5;
   element("current-wake-enabled").checked = wakePolicy.mode === "interval";
   element("current-wake-interval").value = wakePolicy.interval_seconds;
+  renderIlluminancePolicy(wakePolicy.illuminance);
   element("current-wake-desktop-observation").checked =
     observations.some((observation) => isDesktopWakeObservation(observation));
 }
@@ -3557,6 +3577,17 @@ function syncCurrent() {
       DEFAULT_WAKE_INTERVAL_SECONDS,
     ),
   };
+  if (boolValue("current-light-enabled")) {
+    const selection = element("current-light-source").value;
+    if (!selection) throw new Error("照度センサーを選択してください。");
+    const [sourceId, channelId] = JSON.parse(selection);
+    state.editor.current.wake_policy.illuminance = {
+      sensor_source_id: sourceId, channel_id: channelId,
+      dark_interval_seconds: requiredNumber("current-dark-interval"),
+      dark_lux: requiredNumber("current-dark-lux"),
+      bright_lux: requiredNumber("current-bright-lux"),
+    };
+  }
   if (observations.length) {
     state.editor.current.wake_policy.observations = observations;
   }
@@ -3736,6 +3767,7 @@ function renderCapabilities() {
   renderMcp();
   renderAgentSkills();
   renderWatcher();
+  renderSensorWatcher();
 }
 
 function setCollectionEditorEnabled(selectId, fieldsetSelector, deleteAction, hasItems) {
@@ -3825,6 +3857,115 @@ function syncCamera() {
   }
 }
 
+function requiredNumber(id) {
+  const value = element(id).value.trim();
+  if (!value || !Number.isFinite(Number(value))) throw new Error("設定値には数値を入力してください。");
+  return Number(value);
+}
+
+function illuminanceControlsEnabled() {
+  const enabled = boolValue("current-light-enabled");
+  for (const id of ["current-light-source", "current-dark-interval", "current-dark-lux", "current-bright-lux"]) {
+    element(id).disabled = !enabled;
+  }
+}
+
+function renderIlluminancePolicy(policy) {
+  const select = element("current-light-source");
+  select.replaceChildren();
+  for (const source of state.environment.sensor_sources) {
+    for (const channel of source.channels) {
+      if (channel.kind !== "measurement" || channel.value_type !== "number" || channel.unit !== "lux") continue;
+      const option = document.createElement("option");
+      option.value = JSON.stringify([source.sensor_source_id, channel.channel_id]);
+      option.textContent = `${source.display_name} / ${channel.display_name}`;
+      select.append(option);
+    }
+  }
+  if (policy) select.value = JSON.stringify([policy.sensor_source_id, policy.channel_id]);
+  element("current-light-enabled").checked = Boolean(policy);
+  element("current-dark-interval").value = policy?.dark_interval_seconds ?? 1800;
+  element("current-dark-lux").value = policy?.dark_lux ?? 10;
+  element("current-bright-lux").value = policy?.bright_lux ?? 30;
+  illuminanceControlsEnabled();
+}
+
+function sensorWatcherSources() {
+  return (state.environment?.sensor_sources || []).filter((source) =>
+    source.channels.some((c) => c.kind === "measurement" && c.value_type === "number"));
+}
+
+function selectedSensorWatcherSource() {
+  return arrayById(sensorWatcherSources(), "sensor_source_id", state.selectedSensorWatcherSourceId);
+}
+
+function createSensorWatcher() {
+  const source = selectedSensorWatcherSource();
+  if (!source || source.watcher) return;
+  const initialThresholds = {temperature: [0.1, 0.5], humidity: [1, 5], illuminance: [10, 100], co2: [30, 300]};
+  const channels = {};
+  for (const channel of source.channels) {
+    if (channel.kind !== "measurement" || channel.value_type !== "number") continue;
+    const [steady, rapid] = initialThresholds[channel.channel_id] ?? [1, 5];
+    channels[channel.channel_id] = {steady_delta: steady, rapid_delta: rapid};
+  }
+  source.watcher = {enabled: true, poll_interval_seconds: 10, max_gap_seconds: 30,
+    min_wake_interval_seconds: 120, request_timeout_seconds: 120, channels};
+  renderSensorWatcher();
+}
+
+const SENSOR_WATCHER_FIELDS = {
+  "poll-interval": "poll_interval_seconds", "max-gap": "max_gap_seconds",
+  "min-wake-interval": "min_wake_interval_seconds", "request-timeout": "request_timeout_seconds",
+};
+
+function renderSensorWatcher() {
+  const sources = sensorWatcherSources();
+  state.selectedSensorWatcherSourceId = selectedOrFirst(sources, "sensor_source_id", state.selectedSensorWatcherSourceId);
+  setSelectOptions(element("sensor-watcher-select"), sources, "sensor_source_id", state.selectedSensorWatcherSourceId);
+  element("sensor-watcher-select").disabled = !sources.length;
+  const source = selectedSensorWatcherSource();
+  const watcher = source?.watcher;
+  element("create-sensor-watcher").disabled = !source || Boolean(watcher);
+  element("sensor-watcher-settings").disabled = !watcher;
+  element("sensor-watcher-enabled").checked = watcher?.enabled === true;
+  for (const [id, key] of Object.entries(SENSOR_WATCHER_FIELDS)) element(`sensor-watcher-${id}`).value = watcher?.[key] ?? "";
+  const container = element("sensor-watcher-thresholds");
+  container.replaceChildren();
+  if (!watcher) return;
+  for (const channel of source.channels) {
+    if (!Object.hasOwn(watcher.channels, channel.channel_id)) continue;
+    for (const [key, title] of [["steady_delta", "ほぼ同じ"], ["rapid_delta", "急変"]]) {
+      const row = document.createElement("div");
+      row.className = "setting-row";
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.id = `sensor-threshold-${container.children.length}`;
+      label.htmlFor = input.id;
+      label.textContent = `${channel.display_name}・${title}（${channel.unit}）:`;
+      input.type = "number";
+      input.className = "field-width-short";
+      input.min = "0";
+      input.step = "any";
+      input.value = watcher.channels[channel.channel_id][key];
+      input.dataset.channel = channel.channel_id;
+      input.dataset.threshold = key;
+      row.append(label, input);
+      container.append(row);
+    }
+  }
+}
+
+function syncSensorWatcher() {
+  const source = selectedSensorWatcherSource();
+  if (!source?.watcher) return;
+  source.watcher.enabled = boolValue("sensor-watcher-enabled");
+  for (const [id, key] of Object.entries(SENSOR_WATCHER_FIELDS)) source.watcher[key] = requiredNumber(`sensor-watcher-${id}`);
+  for (const input of element("sensor-watcher-thresholds").querySelectorAll("input")) {
+    source.watcher.channels[input.dataset.channel][input.dataset.threshold] = requiredNumber(input.id);
+  }
+}
+
 function renderWatcher() {
   const cameras = state.camera?.camera_sources || [];
   const hasWatcher = cameras.length > 0;
@@ -3833,7 +3974,7 @@ function renderWatcher() {
   // Watcher はカメラ定義に従属するため、0 件時は入力を無効化する。
   const watcherSelect = element("watcher-select");
   watcherSelect.disabled = !hasWatcher;
-  const watcherFieldset = watcherSelect.closest(".tab-page")?.querySelector("fieldset.settings-group");
+  const watcherFieldset = element("camera-watcher-settings");
   if (watcherFieldset) {
     watcherFieldset.disabled = !hasWatcher;
   }
@@ -4035,6 +4176,7 @@ function syncAllForms() {
   syncMemory();
   syncCamera();
   syncWatcher();
+  syncSensorWatcher();
   syncMcp();
   syncAgentSkills();
   syncPreSendCheck();
@@ -4715,6 +4857,13 @@ function bindEvents() {
     },
   });
   element("camera-display-name").addEventListener("input", updateCameraGeneratedIds);
+  element("current-light-enabled").addEventListener("change", illuminanceControlsEnabled);
+  element("create-sensor-watcher").addEventListener("click", createSensorWatcher);
+  bindCollectionSelect("sensor-watcher-select", {
+    sync: syncSensorWatcher,
+    setSelected: (id) => { state.selectedSensorWatcherSourceId = id; },
+    render: renderSensorWatcher,
+  });
   bindCollectionSelect("watcher-select", {
     sync: syncWatcher,
     setSelected: (id) => {

@@ -61,38 +61,31 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0005", ATTRS{seria
 cp connectors/pico_environment/config.example.json connectors/pico_environment/config.local.json
 ```
 
-`config.local.json`の`serial_port`を確認済みの`/dev/serial/by-id/`へ変更する。各fieldは必須。`config_db_path`は設定ファイルからの相対パス、または絶対パスで指定する。共有tokenはそのDBから読み取り専用で取得し、別ファイルへ複製しない。`tls_verify=false`の例は同一PCの自己署名HTTPS用である。
+起動用JSONの形は[config.example.json](config.example.json)に揃え、動作設定はWeb UIのWatcherで明示的に作成・保存する。
+
+`config.local.json`の`serial_port`を確認済みの`/dev/serial/by-id/`へ変更する。ローカルJSONは接続・機器の起動設定だけを持ち、各fieldは必須。取得間隔・分類・通知設定はWeb UIのWatcherで設定し、本体の設定DBから取得する。`config_db_path`は設定ファイルからの相対パス、または絶対パスで指定する。共有tokenはそのDBから読み取り専用で取得し、別ファイルへ複製しない。`tls_verify=false`の例は同一PCの自己署名HTTPS用である。
 
 ```bash
 connectors/pico_environment/.venv/bin/python -m otomekairo_pico_environment_connector --config connectors/pico_environment/config.local.json --once
 connectors/pico_environment/.venv/bin/python -m otomekairo_pico_environment_connector --config connectors/pico_environment/config.local.json
 ```
 
-`--once`は1回分の報告を表示し、失敗channelがあれば終了コード2を返す。通常起動は既定の設定例で10秒間隔。sourceを無効にすると取得を休止し、有効化すると再開する。未登録・producerやchannelの不一致・設定不正は明示失敗とする。
+`--once`は1回分の報告を表示し、失敗channelがあれば終了コード2を返す。監視設定は[watcher.example.json](watcher.example.json)を参考にWeb UIのWatcherで作成・保存する。未設定のまま起動すると明示失敗する。通常起動は設定された取得間隔で測定する。sourceを無効にすると取得を休止し、有効化すると再開する。未登録・producerやchannelの不一致・設定不正は明示失敗とする。
 USB切断や不正な応答は全channelの失敗を報告する。機器単位の測定失敗は該当channelだけを失敗にし、同じ機器を次の周期で再試行する。HTTPの接続失敗・5xxは同じserverを再試行し、4xxは終了する。
 
-`scripts/prepare_service_env.sh`はこのproducer用venvも準備する。`config.local.json`がある場合、`scripts/run_service_all.sh`が既存process群と同じlifecycleで起動する。現在値は`GET /api/inspection/current-state`の`surroundings`で確認できる。観測APIへの報告はruntimeだけを更新する。温度急変の通知は次の条件でAPI起床を呼び出す。
+`scripts/prepare_service_env.sh`はこのproducer用venvも準備する。`config.local.json`がある場合、`scripts/run_service_all.sh`が既存process群と同じlifecycleで起動する。現在値は`GET /api/inspection/current-state`の`surroundings`で確認できる。観測APIへの報告はruntimeだけを更新する。急変通知は次の条件でAPI起床を呼び出す。
 
-## 変化分類と温度急変の通知
+## 変化分類と急変通知
 
 PC側producerは各channelの前回値・取得時点だけを保持し、送信するmeasurementへ`change`を添える。時系列の蓄積は行わない。分類と比較値のwireは[観測入力API](../../docs/design/api/観測入力.md)、LLMとの意味境界は[測定上の変化情報](../../docs/design/runtime/周辺環境.md#測定上の変化情報)を正とする。
 
-`change_detection`の全項目は必須とする。比較間隔はmonotonic clockで測り、0秒以下または`max_gap_seconds`を超えた場合、初回、取得失敗後の復帰、有効化後は`initial`とする。比較できる場合、前回との差の絶対値が`steady_delta`以下なら`steady`、`rapid_delta`以上なら`rapid_change`、中間は`changing`とする。境界値には浮動小数点の比較許容差（相対・絶対とも`1e-9`）を使う。
+分類と通知設定はsourceの`watcher`を正とする。field・初期値・runtime config取得の契約は[観測入力APIのWatcher設定](../../docs/design/api/観測入力.md#環境センサーWatcher設定)を参照する。設定変更後は比較と未送信通知を初期化し、初回測定を`initial`とする。比較間隔はmonotonic clockで測り、0秒以下または`max_gap_seconds`を超えた場合、初回、取得失敗後の復帰、有効化後は`initial`とする。比較できる場合、前回との差の絶対値が`steady_delta`以下なら`steady`、`rapid_delta`以上なら`rapid_change`、中間は`changing`とする。境界値には浮動小数点の比較許容差（相対・絶対とも`1e-9`）を使う。
 
-設定例は`max_gap_seconds=30`、次の値とする。数値条件は`config.local.json`で変更できる。
+全4channelを対象とし、項目ごとに`rapid_change`へ入ったとき、または急変の方向が反転したとき、観測の送信成功後に既存の`POST /api/wake`へ参照付き起床を送る。同じ方向の急変が連続する間は通知を増やさず、`initial / steady / changing`を挟むと次の急変を新しい通知機会にする。同時の急変は1回の通知へまとめる。
 
-| channel | ほぼ同じ（steady_delta以下） | 急変動（rapid_delta以上） |
-| --- | --- | --- |
-| temperature | 0.1 degC | 0.5 degC |
-| humidity | 1 % | 5 % |
-| illuminance | 10 lux | 100 lux |
-| co2 | 30 ppm | 300 ppm |
+`watcher.enabled`で通知を有効化し、`min_wake_interval_seconds`でsource全体の起床要求の開始間隔を制限する。実行中の起床は最大1件、待機する通知も1batchとし、項目ごとに最新の急変根拠を保持する。他の項目の急変で先の項目の根拠を失わない。待機中に値が元に戻っても、急変時の値・時刻・比較情報を保持する。sourceの無効化、通知無効化、設定変更で未送信通知を破棄する。実行中の起床は完了を待つ。
 
-温度が`rapid_change`へ入ったとき、または急変の方向が反転したとき、観測の送信成功後に既存の`POST /api/wake`へ参照付き起床を送る。同じ方向の急変が連続する間は通知を増やさず、`initial / steady / changing`を挟むと次の急変を新しい通知機会にする。他のchannelの分類は測定報告だけに添える。
-
-`temperature_wake`の全項目は必須とする。`enabled`で通知を有効化し、`min_interval_seconds`で起床要求の開始間隔を制限する。設定例では120秒。実行中の起床は最大1件、待機する通知も最新1件にまとめる。待機中に温度が元に戻っても、急変時の値・時刻・比較情報を保持する。sourceを無効にすると未送信の通知を破棄する。
-
-起床のHTTP応答待ちは別threadで行い、通常の測定送信を続ける。`request_timeout_seconds`の設定例は120秒。起床時だけ測定報告を一時的なJSON参照ファイルへ固定し、その起床が終了すると削除する。`message`や対象人物を指定せず、自律判断の機会と測定根拠を渡す。発話・行動・見送りはOtomeKairoが決める。
+起床のHTTP応答待ちは別threadで行い、通常の測定送信を続ける。HTTP応答待ちには`watcher.request_timeout_seconds`を使う。起床時だけ測定報告を一時的なJSON参照ファイルへ固定し、その起床が終了すると削除する。`message`や対象人物を指定せず、自律判断の機会と測定根拠を渡す。発話・行動・見送りはOtomeKairoが決める。
 
 起床の失敗はログに残し、処理済みの起床を重複させないよう同じ要求を自動再送しない。通常の測定・分類は継続する。`--once`は分類の初回報告だけを送り、起床を行わない。
 

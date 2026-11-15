@@ -873,6 +873,35 @@
                     <span>秒</span>
                   </div>
                 </div>
+                <label class="checkbox-field">照度に応じて定期思考間隔を切り替える
+                  <input id="current-light-enabled" type="checkbox">
+                </label>
+                <div class="setting-row">
+                  <label for="current-light-source">照度センサー:</label>
+                  <select id="current-light-source" class="field-width-long"></select>
+                </div>
+                <div class="setting-row">
+                  <label for="current-dark-interval">暗い時の定期思考間隔:</label>
+                  <div class="inline-suffix-control">
+                    <input id="current-dark-interval" class="field-width-short" type="number" min="1" step="1">
+                    <span>秒</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label for="current-dark-lux">暗いと判定する照度:</label>
+                  <div class="inline-suffix-control">
+                    <input id="current-dark-lux" class="field-width-short" type="number" min="0" step="any">
+                    <span>lux以下</span>
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <label for="current-bright-lux">明るいと判定する照度:</label>
+                  <div class="inline-suffix-control">
+                    <input id="current-bright-lux" class="field-width-short" type="number" min="0" step="any">
+                    <span>lux以上</span>
+                  </div>
+                </div>
+                <p class="field-hint">両照度の間では直前の明暗を維持します。起動時は明状態です。照度が利用できない間は自動の定期思考を保留します。</p>
                 <div class="setting-row">
                   <label for="current-thinking-level">発話頻度:</label>
                   <div class="inline-suffix-control">
@@ -1163,7 +1192,7 @@
             <div class="selector-row">
               <select id="watcher-select"></select>
             </div>
-            <fieldset class="settings-group capability-group">
+            <fieldset id="camera-watcher-settings" class="settings-group capability-group">
               <legend>カメラモーションWatcher</legend>
               <div class="settings-list">
                 <label class="checkbox-field">変化検出による即時wakeを有効にする
@@ -1207,6 +1236,37 @@
                   <label for="watcher-resize-width">縮小幅:</label>
                   <input class="field-width-short" id="watcher-resize-width" type="number" min="64" max="1920" step="1">
                 </div>
+              </div>
+            </fieldset>
+            <hr class="settings-separator">
+            <div class="selector-row">
+              <select id="sensor-watcher-select"></select>
+              <button type="button" id="create-sensor-watcher" class="plain-button">監視設定を作成</button>
+            </div>
+            <fieldset id="sensor-watcher-settings" class="settings-group">
+              <legend>環境センサーWatcher</legend>
+              <div class="settings-list">
+                <label class="checkbox-field">全項目の急変による即時wakeを有効にする
+                  <input id="sensor-watcher-enabled" type="checkbox">
+                </label>
+                <div class="setting-row">
+                  <label for="sensor-watcher-poll-interval">取得間隔（秒）:</label>
+                  <input id="sensor-watcher-poll-interval" class="field-width-short" type="number" min="0.1" step="any">
+                </div>
+                <div class="setting-row">
+                  <label for="sensor-watcher-max-gap">比較できる最大時間差（秒）:</label>
+                  <input id="sensor-watcher-max-gap" class="field-width-short" type="number" min="0.1" step="any">
+                </div>
+                <div class="setting-row">
+                  <label for="sensor-watcher-min-wake-interval">最小wake間隔（秒）:</label>
+                  <input id="sensor-watcher-min-wake-interval" class="field-width-short" type="number" min="0.1" step="any">
+                </div>
+                <div class="setting-row">
+                  <label for="sensor-watcher-request-timeout">wakeタイムアウト（秒）:</label>
+                  <input id="sensor-watcher-request-timeout" class="field-width-short" type="number" min="0.1" step="any">
+                </div>
+                <div id="sensor-watcher-thresholds"></div>
+                <p class="field-hint">前回値との差で分類します。同時の急変はまとめて通知し、同じ方向の急変が続く間は重複通知を抑えます。通知待ち中の根拠は項目ごとに保持します。</p>
               </div>
             </fieldset>
           </section>

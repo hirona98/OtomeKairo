@@ -54,8 +54,8 @@ class EnvironmentRuntime:
                 source_id, channel_id = key
                 old = self._sources[source_id]
                 new = sources.get(source_id)
-                old_identity = {k: v for k, v in old.items() if k not in {"display_name", "channels"}}
-                new_identity = ({k: v for k, v in new.items() if k not in {"display_name", "channels"}}
+                old_identity = {k: v for k, v in old.items() if k not in {"display_name", "channels", "watcher"}}
+                new_identity = ({k: v for k, v in new.items() if k not in {"display_name", "channels", "watcher"}}
                                 if new is not None else None)
                 old_channel = next(c for c in old["channels"] if c["channel_id"] == channel_id)
                 new_channel = (next((c for c in new["channels"] if c["channel_id"] == channel_id), None)

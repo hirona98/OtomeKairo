@@ -17,7 +17,7 @@ sys.path.insert(0, str(CONNECTOR / "src"))
 
 from otomekairo_pico_environment_connector import app, protocol
 from otomekairo_pico_environment_connector.changes import ChangeTracker
-from otomekairo_pico_environment_connector.config import ConfigError, load_config
+from otomekairo_pico_environment_connector.config import ConfigError, load_config, parse_runtime_config
 from otomekairo.observations import EnvironmentRuntime, MediaBundle, ObservationSnapshot
 from otomekairo.observations.context import ObservationContext
 from otomekairo.store.file_store import FileStore
@@ -32,6 +32,15 @@ with patch.dict(sys.modules, {"protocol": protocol}):
 def config(tmp_path):
     return replace(load_config(CONNECTOR / "config.example.json"),
                    config_db_path=tmp_path / "config.db", serial_port="/dev/serial/by-id/test-pico")
+
+
+@pytest.fixture
+def pico_runtime(config):
+    source = {"sensor_source_id": config.sensor_source_id, "producer_client_id": config.client_id,
+              "enabled": True, "watcher": json.loads((CONNECTOR / "watcher.example.json").read_text()),
+              "channels": [{"channel_id": channel, "kind": "measurement", "value_type": "number", "unit": unit}
+                           for channel, unit in {"temperature": "degC", "humidity": "%", "illuminance": "lux", "co2": "ppm"}.items()]}
+    return parse_runtime_config(source, config)
 
 
 def readings():
@@ -123,7 +132,7 @@ def test_config_reads_token_without_containing_it_in_repr(config):
     assert "test-token" not in repr(config)
 
 
-@pytest.mark.parametrize("field,value", [("poll_interval_seconds", 0), ("serial_timeout_seconds", True),
+@pytest.mark.parametrize("field,value", [("serial_timeout_seconds", True),
                                         ("serial_timeout_seconds", float("nan")), ("serial_port", "auto")])
 def test_config_rejects_implicit_device_selection_and_invalid_intervals(tmp_path, field, value):
     raw = json.loads((CONNECTOR / "config.example.json").read_text())
@@ -134,7 +143,7 @@ def test_config_rejects_implicit_device_selection_and_invalid_intervals(tmp_path
         load_config(path)
 
 
-def test_sensor_report_reaches_llm_surroundings_and_usb_failure_invalidates_it(config, tmp_path):
+def test_sensor_report_reaches_llm_surroundings_and_usb_failure_invalidates_it(config, tmp_path, pico_runtime):
     source = {"sensor_source_id": config.sensor_source_id, "display_name": "Pico環境センサー",
               "producer_client_id": config.client_id, "enabled": True, "place_ref": None,
               "source_owner": "self", "max_age_seconds": 120,
@@ -153,8 +162,8 @@ def test_sensor_report_reaches_llm_surroundings_and_usb_failure_invalidates_it(c
             assert method == "POST" and path == "/api/observations/sensors"
             return runtime.submit(payload, received_at=datetime.now().astimezone().isoformat())
 
-    tracker = ChangeTracker(config.change_detection)
-    result = app.poll_once(config, Api(), tracker, reader=lambda _: readings())
+    tracker = ChangeTracker(pico_runtime.change_detection)
+    result = app.poll_once(config, Api(), tracker, pico_runtime, reader=lambda _: readings())
     assert len({item["sample_id"] for item in result["samples"]}) == 4
     now = datetime.now().astimezone().isoformat()
     observations, reports = runtime.snapshot(now)
@@ -169,19 +178,19 @@ def test_sensor_report_reaches_llm_surroundings_and_usb_failure_invalidates_it(c
     def disconnected(_):
         raise OSError("USB disconnected")
 
-    app.poll_once(config, Api(), tracker, reader=disconnected)
+    app.poll_once(config, Api(), tracker, pico_runtime, reader=disconnected)
     observations, reports = runtime.snapshot(datetime.now().astimezone().isoformat())
     assert observations == ()
     assert len(reports) == 4
     assert all(report.status == "failed" and report.error_code == "source_unavailable" for report in reports)
 
 
-def test_disabled_source_does_not_read_usb(config):
+def test_disabled_source_does_not_read_usb(config, pico_runtime):
     class Api:
         def enabled_source(self):
             return False
 
-    assert app.poll_once(config, Api(), ChangeTracker(config.change_detection), reader=lambda _: pytest.fail("USB was opened")) is None
+    assert app.poll_once(config, Api(), ChangeTracker(pico_runtime.change_detection), replace(pico_runtime, enabled=False), reader=lambda _: pytest.fail("USB was opened")) is None
 
 
 def test_sensor_crc_known_vector_and_corruption():
@@ -204,3 +213,58 @@ def test_firmware_crc_failure_affects_only_the_device_channels():
     result = SensorSet(None).measure()
     assert [item["status"] for item in result] == ["failed", "failed", "succeeded", "succeeded"]
     assert result[0]["error_code"] == result[1]["error_code"] == "invalid_device_value"
+
+
+def test_runtime_settings_are_refreshed_and_comparison_restarts_without_process_restart(config, pico_runtime, monkeypatch):
+    updated = replace(pico_runtime, poll_interval_seconds=60,
+                      change_detection=replace(pico_runtime.change_detection, max_gap_seconds=90))
+    versions = iter([pico_runtime, pico_runtime, updated])
+    reports = []
+
+    class Api:
+        def __init__(self, config):
+            pass
+
+        def runtime_config(self):
+            try:
+                return next(versions)
+            except StopIteration:
+                raise KeyboardInterrupt
+
+    def poll(config, api, tracker, runtime):
+        samples = readings()
+        tracker.annotate(samples, now=len(reports) * 10)
+        reports.append((runtime.poll_interval_seconds, samples))
+        return {'samples': samples}
+
+    monkeypatch.setattr(app, 'Api', Api)
+    monkeypatch.setattr(app, 'poll_once', poll)
+    monkeypatch.setattr(app.time, 'sleep', lambda _: None)
+    with pytest.raises(KeyboardInterrupt):
+        app.run(config)
+    assert [interval for interval, _ in reports] == [10, 60]
+    assert all(sample['payload']['change']['pattern'] == 'initial'
+               for _, samples in reports for sample in samples)
+
+
+def test_initial_runtime_fetch_retries_same_server_after_temporary_failure(config, pico_runtime, monkeypatch):
+    calls = []
+    waits = []
+
+    class Api:
+        def __init__(self, config):
+            pass
+
+        def runtime_config(self):
+            calls.append(1)
+            if len(calls) == 1:
+                raise app.ApiError('server connection failed', retryable=True)
+            if len(calls) == 2:
+                return pico_runtime
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(app, 'Api', Api)
+    monkeypatch.setattr(app.time, 'sleep', waits.append)
+    with pytest.raises(KeyboardInterrupt):
+        app.run(config)
+    assert len(calls) == 3 and waits == [10]

@@ -417,6 +417,7 @@ class ServiceConfigInspectionMixin:
                 "retry_after": self._wake_runtime_state.get("retry_after"),
                 "speech_history_count": len(speech_history) if isinstance(speech_history, dict) else 0,
             }
+        snapshot["periodic_thinking_interval"] = self._periodic_thinking_interval(state=state, current_time=current_time)
         return snapshot
 
     def _snapshot_memory_postprocess_runtime_state(self) -> dict[str, Any]:

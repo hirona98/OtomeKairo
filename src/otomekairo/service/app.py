@@ -75,6 +75,7 @@ class OtomeKairoService(
             "interval_started_at": self._now_iso(),
             "retry_after": None,
             "speech_history_by_dedupe": {},
+            "illuminance": {"policy_key": None, "light_state": "bright"},
             "active_user_response_cycle_count": 0,
         }
         self._wake_observation_runtime_state: dict[str, dict[str, Any]] = {}

@@ -425,6 +425,34 @@ class ServiceSpontaneousWakeMixin:
     def _nudge_background_thinking_scheduler(self) -> None:
         self._background_thinking_nudge.set()
 
+    def _periodic_thinking_interval(self, *, state: dict[str, Any], current_time: str) -> dict[str, Any]:
+        policy = state["wake_policy"].get("illuminance")
+        if policy is None:
+            return {"interval_seconds": state["wake_policy"]["interval_seconds"],
+                    "light_state": None, "lux": None, "reason_summary": None}
+        observations, reports = self._environment_runtime.snapshot(current_time)
+        observation = next((o for o in observations if
+                            (o.source_ref, o.channel_id) == (policy["sensor_source_id"], policy["channel_id"])), None)
+        key = (policy["sensor_source_id"], policy["channel_id"], policy["dark_lux"], policy["bright_lux"])
+        with self._runtime_state_lock:
+            runtime = self._wake_runtime_state["illuminance"]
+            if runtime["policy_key"] != key:
+                runtime.update(policy_key=key, light_state="bright")
+            if observation is None:
+                report = next((r for r in reports if
+                               (r.source_ref, r.channel_id) == (policy["sensor_source_id"], policy["channel_id"])), None)
+                status = report.status if report is not None else "source_unavailable"
+                return {"interval_seconds": None, "light_state": runtime["light_state"], "lux": None,
+                        "reason_summary": f"照度が利用できないため定期思考を保留中（{status}）。"}
+            lux = observation.payload.value
+            if lux <= policy["dark_lux"]:
+                runtime["light_state"] = "dark"
+            elif lux >= policy["bright_lux"]:
+                runtime["light_state"] = "bright"
+            interval = policy["dark_interval_seconds"] if runtime["light_state"] == "dark" else state["wake_policy"]["interval_seconds"]
+            return {"interval_seconds": interval, "light_state": runtime["light_state"],
+                    "lux": lux, "reason_summary": None}
+
     def _background_thinking_delay_seconds(self, *, state: dict[str, Any], current_time: str) -> float:
         # 無効時
         wake_policy = state.get("wake_policy", {})
@@ -440,7 +468,10 @@ class ServiceSpontaneousWakeMixin:
             interval_started_at = self._wake_runtime_state["interval_started_at"]
 
         # 残り
-        interval_seconds = int(wake_policy["interval_seconds"])
+        interval = self._periodic_thinking_interval(state=state, current_time=current_time)
+        if interval["interval_seconds"] is None:
+            return BACKGROUND_THINKING_POLL_SECONDS
+        interval_seconds = interval["interval_seconds"]
         current_dt = self._parse_iso(current_time)
         due_at = self._parse_iso(interval_started_at) + timedelta(seconds=interval_seconds)
         remaining_seconds = (due_at - current_dt).total_seconds()
@@ -562,12 +593,16 @@ class ServiceSpontaneousWakeMixin:
         next_wake_policy: dict[str, Any] | None,
         current_time: str,
     ) -> None:
+        if (previous_wake_policy or {}).get("illuminance") != (next_wake_policy or {}).get("illuminance"):
+            with self._runtime_state_lock:
+                self._wake_runtime_state["illuminance"] = {"policy_key": None, "light_state": "bright"}
         previous_enabled = previous_wake_policy is not None and previous_wake_policy.get("mode") == "interval"
         next_enabled = next_wake_policy is not None and next_wake_policy.get("mode") == "interval"
         if next_enabled and not previous_enabled:
             with self._runtime_state_lock:
                 self._wake_runtime_state["interval_started_at"] = current_time
                 self._wake_runtime_state["retry_after"] = None
+        self._nudge_background_thinking_scheduler()
 
     def _wake_retry_delay_remaining_seconds(self, *, current_time: str) -> float | None:
         with self._runtime_state_lock:
@@ -603,7 +638,10 @@ class ServiceSpontaneousWakeMixin:
             interval_started_at = self._wake_runtime_state["interval_started_at"]
 
         # 間隔
-        interval_seconds = wake_policy["interval_seconds"]
+        interval = self._periodic_thinking_interval(state=state, current_time=current_time)
+        if interval["interval_seconds"] is None:
+            return {"should_skip": True, "reason_summary": interval["reason_summary"]}
+        interval_seconds = interval["interval_seconds"]
         current_dt = self._parse_iso(current_time)
         due_at = self._parse_iso(interval_started_at) + timedelta(seconds=int(interval_seconds))
         if current_dt < due_at:

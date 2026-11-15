@@ -665,6 +665,7 @@ class ServiceConfigResourcesMixin:
 
         if "wake_policy" in payload:
             self._validate_wake_policy(payload["wake_policy"])
+            self._validate_illuminance_source(payload["wake_policy"], state["environment_settings"])
             state["wake_policy"] = payload["wake_policy"]
 
         if "periodic_thought_topics" in payload:
@@ -1250,6 +1251,7 @@ class ServiceConfigResourcesMixin:
         # 動作設定検証
         self._validate_thinking_speech_level(thinking_speech_level)
         self._validate_wake_policy(current.get("wake_policy"))
+        self._validate_illuminance_source(current["wake_policy"], state["environment_settings"])
         if "periodic_thought_topics" in current:
             self._validate_periodic_thought_topics(current.get("periodic_thought_topics"))
         selected_display_name_id = current.get("selected_conversation_display_name_id")

@@ -216,6 +216,7 @@ def test_environment_api_persists_config_and_invalidates_changed_source(tmp_path
     service._config_update_lock = threading.RLock()
     service._runtime_state_lock = threading.RLock()
     service._observation_history = {}
+    service._background_thinking_nudge = threading.Event()
     service.store = FileStore(tmp_path)
     service._now_iso = lambda: LATER
     state = service.store.read_state()

@@ -6,6 +6,8 @@ from typing import Any
 
 from otomekairo.audio.amivoice import AMIVOICE_ENDPOINTS
 from otomekairo.capabilities import capability_manifests
+from otomekairo.observations import ObservationError
+from otomekairo.observations.validation import validate_illuminance_policy, validate_illuminance_source
 from otomekairo.service.common import ServiceError
 from otomekairo.service.config.constants import (
     CAMERA_CONNECTOR_KINDS,
@@ -944,7 +946,7 @@ class ServiceConfigValidationMixin:
         if mode not in {"disabled", "interval"}:
             raise ServiceError(400, "invalid_wake_policy_mode", "wake_policy.mode must be disabled or interval.")
 
-        allowed_fields = {"mode", "interval_seconds", "observations"}
+        allowed_fields = {"mode", "interval_seconds", "observations", "illuminance"}
         interval_seconds = wake_policy.get("interval_seconds")
         if not isinstance(interval_seconds, int) or interval_seconds < 1:
             raise ServiceError(
@@ -952,6 +954,12 @@ class ServiceConfigValidationMixin:
                 "invalid_wake_policy_interval_seconds",
                 "wake_policy.interval_seconds must be an integer >= 1.",
             )
+
+        if wake_policy.get("illuminance") is not None:
+            try:
+                validate_illuminance_policy(wake_policy["illuminance"])
+            except ObservationError as exc:
+                raise ServiceError(exc.status, exc.code, str(exc)) from exc
 
         if "observations" in wake_policy:
             self._validate_wake_policy_observations(wake_policy["observations"])
@@ -963,6 +971,12 @@ class ServiceConfigValidationMixin:
                 "unsupported_wake_policy_fields",
                 f"wake_policy has unsupported fields: {', '.join(unsupported_fields)}.",
             )
+
+    def _validate_illuminance_source(self, wake_policy: dict[str, Any], environment: dict[str, Any]) -> None:
+        try:
+            validate_illuminance_source(wake_policy.get("illuminance"), environment)
+        except ObservationError as exc:
+            raise ServiceError(exc.status, exc.code, str(exc)) from exc
 
     def _validate_wake_policy_observations(self, observations: Any) -> None:
         if not isinstance(observations, list):

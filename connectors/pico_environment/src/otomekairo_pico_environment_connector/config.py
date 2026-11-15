@@ -27,7 +27,7 @@ class ChangeDetection:
 
 
 @dataclass(frozen=True)
-class TemperatureWake:
+class SensorWake:
     enabled: bool
     min_interval_seconds: float
     request_timeout_seconds: float
@@ -42,10 +42,7 @@ class Config:
     client_id: str
     sensor_source_id: str
     serial_port: str
-    poll_interval_seconds: float
     serial_timeout_seconds: float
-    change_detection: ChangeDetection
-    temperature_wake: TemperatureWake
 
     def read_access_token(self) -> str:
         try:
@@ -81,10 +78,10 @@ def load_config(path: Path) -> Config:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise ConfigError("could not read connector JSON config") from exc
-    _keys(raw, {"server", "connector", "change_detection", "temperature_wake"}, "config")
+    _keys(raw, {"server", "connector"}, "config")
     server = _keys(raw["server"], {"base_url", "config_db_path", "tls_verify", "request_timeout_seconds"}, "server")
     connector = _keys(raw["connector"], {"client_id", "sensor_source_id", "serial_port",
-                                       "poll_interval_seconds", "serial_timeout_seconds"}, "connector")
+                                       "serial_timeout_seconds"}, "connector")
     base_url = _text(server["base_url"], "base_url")
     parsed = urlparse(base_url)
     if (parsed.scheme != "https" or not parsed.netloc or parsed.username is not None
@@ -101,24 +98,45 @@ def load_config(path: Path) -> Config:
     db_path = Path(_text(server["config_db_path"], "config_db_path")).expanduser()
     if not db_path.is_absolute():
         db_path = path.resolve().parent / db_path
-    changes = _keys(raw["change_detection"], {"max_gap_seconds", "channels"}, "change_detection")
-    thresholds = _keys(changes["channels"], set(CHANNELS), "change_detection.channels")
+    return Config(base_url.rstrip("/"), db_path.resolve(), server["tls_verify"],
+                  _positive(server["request_timeout_seconds"], "request_timeout_seconds"),
+                  _text(connector["client_id"], "client_id"), source_id, serial_port,
+                  _positive(connector["serial_timeout_seconds"], "serial_timeout_seconds"))
+
+
+@dataclass(frozen=True)
+class RuntimeConfig:
+    enabled: bool
+    poll_interval_seconds: float
+    change_detection: ChangeDetection
+    sensor_wake: SensorWake
+
+
+def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
+    expected = {channel: ("measurement", "number", unit) for channel, (_, unit) in CHANNELS.items()}
+    actual = {item["channel_id"]: (item["kind"], item["value_type"], item["unit"]) for item in source["channels"]}
+    if (source["sensor_source_id"] != config.sensor_source_id or source["producer_client_id"] != config.client_id
+            or actual != expected or type(source["enabled"]) is not bool):
+        raise ConfigError("registered source, producer or sensor channels do not match the Pico protocol")
+    watcher = _keys(source["watcher"], {"enabled", "poll_interval_seconds", "max_gap_seconds",
+                                      "min_wake_interval_seconds", "request_timeout_seconds", "channels"}, "watcher")
+    if type(watcher["enabled"]) is not bool:
+        raise ConfigError("watcher.enabled must be a boolean")
+    thresholds = _keys(watcher["channels"], set(CHANNELS), "watcher.channels")
     channel_thresholds = {}
     for channel, values in thresholds.items():
-        _keys(values, {"steady_delta", "rapid_delta"}, f"change_detection.channels.{channel}")
-        steady = _positive(values["steady_delta"], "steady_delta")
+        _keys(values, {"steady_delta", "rapid_delta"}, f"watcher.channels.{channel}")
+        steady = values["steady_delta"]
+        if type(steady) not in (int, float) or not math.isfinite(steady) or steady < 0:
+            raise ConfigError("steady_delta must be a finite nonnegative number")
         rapid = _positive(values["rapid_delta"], "rapid_delta")
         if steady >= rapid:
             raise ConfigError("steady_delta must be less than rapid_delta")
         channel_thresholds[channel] = ChangeThreshold(steady, rapid)
-    wake = _keys(raw["temperature_wake"], {"enabled", "min_interval_seconds", "request_timeout_seconds"}, "temperature_wake")
-    if type(wake["enabled"]) is not bool:
-        raise ConfigError("temperature_wake.enabled must be a boolean")
-    return Config(base_url.rstrip("/"), db_path.resolve(), server["tls_verify"],
-                  _positive(server["request_timeout_seconds"], "request_timeout_seconds"),
-                  _text(connector["client_id"], "client_id"), source_id, serial_port,
-                  _positive(connector["poll_interval_seconds"], "poll_interval_seconds"),
-                  _positive(connector["serial_timeout_seconds"], "serial_timeout_seconds"),
-                  ChangeDetection(_positive(changes["max_gap_seconds"], "max_gap_seconds"), channel_thresholds),
-                  TemperatureWake(wake["enabled"], _positive(wake["min_interval_seconds"], "min_interval_seconds"),
-                                  _positive(wake["request_timeout_seconds"], "temperature_wake.request_timeout_seconds")))
+    poll = _positive(watcher["poll_interval_seconds"], "poll_interval_seconds")
+    gap = _positive(watcher["max_gap_seconds"], "max_gap_seconds")
+    if gap < poll:
+        raise ConfigError("max_gap_seconds must cover poll_interval_seconds")
+    return RuntimeConfig(source["enabled"], poll, ChangeDetection(gap, channel_thresholds),
+                         SensorWake(watcher["enabled"], _positive(watcher["min_wake_interval_seconds"], "min_wake_interval_seconds"),
+                                    _positive(watcher["request_timeout_seconds"], "request_timeout_seconds")))

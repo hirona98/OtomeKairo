@@ -12,10 +12,11 @@ from typing import Any
 import urllib.error
 import urllib.request
 import uuid
+from urllib.parse import quote
 
-from .config import Config, ConfigError
+from .config import Config, ConfigError, RuntimeConfig, parse_runtime_config
 from .changes import ChangeTracker
-from .notifications import TemperatureNotifier
+from .notifications import SensorNotifier
 from .protocol import CHANNELS, PROTOCOL
 
 
@@ -57,19 +58,12 @@ class Api:
             raise ApiError("server returned invalid API envelope", retryable=False)
         return envelope["data"]
 
-    def enabled_source(self) -> bool:
-        definition = self.request("GET", "/api/config/environment/editor-state")
-        sources = definition.get("sensor_sources")
-        if not isinstance(sources, list):
-            raise ConfigError("environment settings have no sensor_sources list")
-        source = next((item for item in sources if item["sensor_source_id"] == self.config.sensor_source_id), None)
-        if source is None:
-            raise ConfigError("sensor_source_id is not registered")
-        expected = {channel: ("measurement", "number", unit) for channel, (_, unit) in CHANNELS.items()}
-        actual = {item["channel_id"]: (item["kind"], item["value_type"], item["unit"]) for item in source["channels"]}
-        if source["producer_client_id"] != self.config.client_id or actual != expected:
-            raise ConfigError("registered producer or sensor channels do not match the Pico protocol")
-        return source["enabled"]
+    def runtime_config(self) -> RuntimeConfig:
+        definition = self.request("GET", f"/api/config/sensor-sources/{quote(self.config.sensor_source_id, safe='')}/runtime-config")
+        try:
+            return parse_runtime_config(definition["sensor_source"], self.config)
+        except (KeyError, TypeError) as exc:
+            raise ConfigError("server returned an invalid sensor runtime config") from exc
 
 
 def decode_reply(raw: bytes, request_id: str) -> list[dict[str, Any]]:
@@ -128,8 +122,8 @@ def failed_samples(code: str) -> list[dict[str, Any]]:
     return [{"channel_id": channel, "status": "failed", "payload": None, "error_code": code} for channel in CHANNELS]
 
 
-def poll_once(config: Config, api: Api, tracker: ChangeTracker, *, reader=read_device) -> dict[str, Any] | None:
-    if not api.enabled_source():
+def poll_once(config: Config, api: Api, tracker: ChangeTracker, runtime: RuntimeConfig, *, reader=read_device) -> dict[str, Any] | None:
+    if not runtime.enabled:
         tracker.reset()
         return None
     try:
@@ -151,36 +145,57 @@ def poll_once(config: Config, api: Api, tracker: ChangeTracker, *, reader=read_d
     return payload
 
 
-def notify_temperature(config: Config, api: Api, event: dict[str, Any]) -> None:
+def notify_sensor_changes(config: Config, api: Api, event: dict[str, Any], *, timeout_seconds: float) -> None:
     try:
         # Keep the triggering measurement unchanged while later polls continue.
         with tempfile.TemporaryDirectory(prefix="otomekairo-pico-change-") as directory:
-            path = Path(directory) / "temperature.json"
+            path = Path(directory) / "sensor-changes.json"
             path.write_text(json.dumps(event, ensure_ascii=False, allow_nan=False), encoding="utf-8")
             result = api.request("POST", "/api/wake", {
                 "client_context": {"source": "pico_environment", "source_kind": "sensor_change",
                                    "client_id": config.client_id},
-                "reference": {"uri": str(path), "label": "Picoの温度変化の測定報告",
-                              "reason_summary": "temperature: rapid_change", "content_hint": "text"},
-            }, timeout_seconds=config.temperature_wake.request_timeout_seconds)
+                "reference": {"uri": str(path), "label": "Picoの環境センサー急変の測定報告",
+                              "reason_summary": ", ".join(sample["channel_id"] for sample in event["samples"]) + ": rapid_change", "content_hint": "text"},
+            }, timeout_seconds=timeout_seconds)
             if result.get("result_kind") == "internal_failure":
-                logging.error("Temperature wake returned internal_failure")
+                logging.error("Sensor wake returned internal_failure")
             else:
-                logging.info("Temperature wake completed (result_kind=%s)", result.get("result_kind"))
+                logging.info("Sensor wake completed (result_kind=%s)", result.get("result_kind"))
     except (ApiError, OSError) as exc:
         # A timed-out wake may already be executing. Do not issue the same wake twice.
-        logging.error("Temperature wake failed (%s); request is not automatically repeated", type(exc).__name__)
+        logging.error("Sensor wake failed (%s); request is not automatically repeated", type(exc).__name__)
 
 
 def run(config: Config, *, once: bool = False) -> int:
     api = Api(config)
-    tracker = ChangeTracker(config.change_detection)
-    notifier = TemperatureNotifier(config.temperature_wake, lambda event: notify_temperature(config, api, event))
+    while True:
+        try:
+            runtime = api.runtime_config()
+            break
+        except ApiError as exc:
+            if once or not exc.retryable:
+                raise
+            logging.warning("%s; retrying the same server for runtime settings", exc)
+            time.sleep(10)
+    tracker = ChangeTracker(runtime.change_detection)
+    notifier = SensorNotifier(runtime.sensor_wake, lambda event, wake: notify_sensor_changes(
+        config, api, event, timeout_seconds=wake.request_timeout_seconds))
     try:
+        next_sample_at = 0.0
         while True:
             started = time.monotonic()
             try:
-                payload = poll_once(config, api, tracker)
+                updated = api.runtime_config()
+                if updated != runtime:
+                    tracker = ChangeTracker(updated.change_detection)
+                    notifier.configure(updated.sensor_wake)
+                    runtime = updated
+                    next_sample_at = 0.0
+                if not once and started < next_sample_at:
+                    time.sleep(min(10, next_sample_at - started))
+                    continue
+                payload = poll_once(config, api, tracker, runtime)
+                next_sample_at = started + runtime.poll_interval_seconds
             except ApiError as exc:
                 if once or not exc.retryable:
                     raise
@@ -190,6 +205,6 @@ def run(config: Config, *, once: bool = False) -> int:
                     print(json.dumps(payload if payload is not None else {"status": "disabled"}, ensure_ascii=False, allow_nan=False))
                     return 0 if payload is None or all(sample["status"] == "succeeded" for sample in payload["samples"]) else 2
                 notifier.observe(payload, now=time.monotonic())
-            time.sleep(max(0, config.poll_interval_seconds - (time.monotonic() - started)))
+            time.sleep(max(0, min(runtime.poll_interval_seconds, 10) - (time.monotonic() - started)))
     finally:
         notifier.close()

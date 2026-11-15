@@ -78,6 +78,7 @@ def test_polled_config_http_log_suppressed(monkeypatch) -> None:
         "/api/config",
         "/api/config/camera-sources",
         "/api/config/connectors/tapo-c220-connector-main/runtime-config",
+        "/api/config/sensor-sources/sensor_source%3Apico_environment/runtime-config",
     ):
         log.reset_mock()
         handler.path = path

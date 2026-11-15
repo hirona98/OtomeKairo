@@ -80,6 +80,7 @@ SUPPRESSED_HTTP_LOG_PATH_PREFIXES = (
 # watcher は poll ごとに runtime-config を再取得するため、アクセスログは出さない。
 SUPPRESSED_HTTP_LOG_PATH_PREFIX_AND_SUFFIX = (
     ("/api/config/watchers/", "/runtime-config"),
+    ("/api/config/sensor-sources/", "/runtime-config"),
     ("/api/config/connectors/", "/runtime-config"),
 )
 WEB_STATIC_PACKAGE = "otomekairo.web.static"
@@ -331,6 +332,12 @@ class OtomeKairoHandler(BaseHTTPRequestHandler):
                     HTTPStatus.OK,
                     self.server.service.get_connector_runtime_config(token, client_id),
                 )
+                return
+            if method == "GET" and parsed.path.startswith("/api/config/sensor-sources/") and parsed.path.endswith("/runtime-config"):
+                path_parts = parsed.path.split("/")
+                if len(path_parts) != 6:
+                    raise ServiceError(404, "route_not_found", "The requested route does not exist.")
+                self._write_success(HTTPStatus.OK, self.server.service.get_sensor_runtime_config(token, unquote(path_parts[4])))
                 return
             if method == "GET" and parsed.path.startswith("/api/config/watchers/") and parsed.path.endswith("/runtime-config"):
                 path_parts = parsed.path.split("/")

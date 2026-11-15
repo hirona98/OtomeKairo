@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from copy import deepcopy
 from typing import Any
 
@@ -42,8 +43,11 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
     sources: set[str] = set()
     enabled_channels = 0
     for raw in config["sensor_sources"]:
-        source = exact_fields(raw, {"sensor_source_id", "display_name", "producer_client_id", "enabled",
-                                    "place_ref", "source_owner", "max_age_seconds", "channels"}, code)
+        source_fields = {"sensor_source_id", "display_name", "producer_client_id", "enabled",
+                         "place_ref", "source_owner", "max_age_seconds", "channels"}
+        if isinstance(raw, dict) and "watcher" in raw:
+            source_fields.add("watcher")
+        source = exact_fields(raw, source_fields, code)
         ref = nonempty(source["sensor_source_id"], code, "sensor_source:")
         if ref in sources:
             raise ObservationError(code, "Sensor source IDs must be unique.")
@@ -73,6 +77,8 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
                     raise ObservationError(code, "Measurement type and unit do not match.")
             elif channel["kind"] != "event" or channel["value_type"] is not None or channel["unit"] is not None:
                 raise ObservationError(code, "Event channel contract is invalid.")
+        if "watcher" in source:
+            validate_sensor_watcher(source["watcher"], source["channels"])
         if source["enabled"]:
             enabled_channels += len(channels)
     if enabled_channels > MAX_SENSOR_OBSERVATIONS:
@@ -81,3 +87,55 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
         if camera["place_ref"] is not None and camera["place_ref"] not in places:
             raise ObservationError("environment_place_in_use", "A camera references a removed place.", 409)
     return deepcopy(config)
+
+
+def validate_sensor_watcher(value: Any, channels: list[dict[str, Any]]) -> None:
+    code = "invalid_sensor_watcher"
+    watcher = exact_fields(value, {"enabled", "poll_interval_seconds", "max_gap_seconds",
+                                   "min_wake_interval_seconds", "request_timeout_seconds", "channels"}, code)
+    if type(watcher["enabled"]) is not bool:
+        raise ObservationError(code, "Watcher enabled must be a boolean.")
+    for key in ("poll_interval_seconds", "max_gap_seconds", "min_wake_interval_seconds", "request_timeout_seconds"):
+        finite_number(watcher[key], code, minimum=0, strict=True)
+    if watcher["max_gap_seconds"] < watcher["poll_interval_seconds"]:
+        raise ObservationError(code, "Comparison gap must cover the polling interval.")
+    numeric = {c["channel_id"] for c in channels if c["kind"] == "measurement" and c["value_type"] == "number"}
+    if not numeric:
+        raise ObservationError(code, "A sensor watcher requires numeric channels.")
+    thresholds = exact_fields(watcher["channels"], numeric, code)
+    for raw in thresholds.values():
+        exact_fields(raw, {"steady_delta", "rapid_delta"}, code)
+        finite_number(raw["steady_delta"], code, minimum=0)
+        finite_number(raw["rapid_delta"], code, minimum=0, strict=True)
+        if raw["steady_delta"] >= raw["rapid_delta"]:
+            raise ObservationError(code, "Steady delta must be less than rapid delta.")
+
+
+def finite_number(value: Any, code: str, *, minimum: float, strict: bool = False) -> None:
+    try:
+        valid = type(value) in (int, float) and math.isfinite(value) and (value > minimum if strict else value >= minimum)
+    except OverflowError:
+        valid = False
+    if not valid:
+        raise ObservationError(code, "A finite number in the allowed range is required.")
+
+
+def validate_illuminance_policy(value: Any) -> None:
+    code = "invalid_wake_policy_illuminance"
+    exact_fields(value, {"sensor_source_id", "channel_id", "dark_interval_seconds", "dark_lux", "bright_lux"}, code)
+    nonempty(value["sensor_source_id"], code, "sensor_source:")
+    nonempty(value["channel_id"], code)
+    positive_integer(value["dark_interval_seconds"], code)
+    finite_number(value["dark_lux"], code, minimum=0)
+    finite_number(value["bright_lux"], code, minimum=0)
+    if value["dark_lux"] >= value["bright_lux"]:
+        raise ObservationError(code, "Dark illuminance must be less than bright illuminance.")
+
+
+def validate_illuminance_source(policy: Any, environment: dict[str, Any]) -> None:
+    if policy is None:
+        return
+    source = next((s for s in environment["sensor_sources"] if s["sensor_source_id"] == policy["sensor_source_id"]), None)
+    channel = next((c for c in source["channels"] if c["channel_id"] == policy["channel_id"]), None) if source else None
+    if channel is None or (channel["kind"], channel["value_type"], channel["unit"]) != ("measurement", "number", "lux"):
+        raise ObservationError("invalid_wake_policy_illuminance", "An explicitly registered numeric lux channel is required.")
