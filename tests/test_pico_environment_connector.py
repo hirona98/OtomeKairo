@@ -270,3 +270,12 @@ def test_initial_runtime_fetch_retries_same_server_after_temporary_failure(confi
     with pytest.raises(KeyboardInterrupt):
         app.run(config)
     assert len(calls) == 3 and waits == [10]
+
+
+def test_new_config_database_is_ready_for_pico_runtime_without_ui_setup(config, tmp_path):
+    state = FileStore(tmp_path).read_state()
+    source = next(s for s in state['environment_settings']['sensor_sources'] if s['sensor_source_id'] == config.sensor_source_id)
+    runtime = parse_runtime_config(source, config)
+    assert not runtime.enabled
+    assert set(runtime.channel_wakes) == set(protocol.CHANNELS)
+    assert all(wake.enabled and wake.request_timeout_seconds == 15 for wake in runtime.channel_wakes.values())

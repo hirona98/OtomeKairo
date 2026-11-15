@@ -3882,21 +3882,6 @@ function picoSensorSource() {
   return arrayById(state.environment?.sensor_sources || [], "sensor_source_id", "sensor_source:pico_environment");
 }
 
-function createSensorWatcher() {
-  const source = picoSensorSource();
-  if (!source || source.watcher) return;
-  const initialThresholds = {temperature: [0.1, 0.5], humidity: [1, 5], illuminance: [10, 100], co2: [30, 300]};
-  const channels = {};
-  for (const channel of source.channels) {
-    if (channel.kind !== "measurement" || channel.value_type !== "number") continue;
-    const [steady, rapid] = initialThresholds[channel.channel_id] ?? [1, 5];
-    channels[channel.channel_id] = {enabled: true, comparison_interval_seconds: 10,
-      steady_delta: steady, rapid_delta: rapid};
-  }
-  source.watcher = {poll_interval_seconds: 10, channels};
-  renderSensorWatcher();
-}
-
 function sensorReferenceHint(unit) {
   const container = document.createElement("div");
   let paragraphs = [];
@@ -3941,9 +3926,8 @@ function sensorReferenceHint(unit) {
 function renderSensorWatcher() {
   const source = picoSensorSource();
   element("sensor-watcher-missing").hidden = Boolean(source);
-  element("sensor-watcher-setup").hidden = !source || Boolean(source.watcher);
   const watcher = source?.watcher;
-  element("create-sensor-watcher").disabled = !source || Boolean(watcher);
+  element("sensor-source-enabled").checked = source?.enabled === true;
   element("sensor-watcher-settings").disabled = !watcher;
   element("sensor-watcher-poll-interval").value = watcher?.poll_interval_seconds ?? "";
   const container = element("sensor-watcher-channels");
@@ -4015,6 +3999,7 @@ function renderSensorWatcher() {
 function syncSensorWatcher() {
   const source = picoSensorSource();
   if (!source?.watcher) return;
+  source.enabled = boolValue("sensor-source-enabled");
   source.watcher.poll_interval_seconds = requiredNumber("sensor-watcher-poll-interval");
   for (const input of element("sensor-watcher-channels").querySelectorAll("input")) {
     source.watcher.channels[input.dataset.channel][input.dataset.setting] =
@@ -4914,7 +4899,6 @@ function bindEvents() {
   });
   element("camera-display-name").addEventListener("input", updateCameraGeneratedIds);
   element("current-light-enabled").addEventListener("change", illuminanceControlsEnabled);
-  element("create-sensor-watcher").addEventListener("click", createSensorWatcher);
   bindCollectionSelect("watcher-select", {
     sync: syncWatcher,
     setSelected: (id) => {

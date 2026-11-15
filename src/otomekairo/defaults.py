@@ -15,6 +15,7 @@ DEFAULT_AVATAR_ID = "avatar:default"
 API_VERSION = "0.11.0"
 DEFAULT_THINKING_SPEECH_LEVEL = 5
 DEFAULT_WAKE_INTERVAL_SECONDS = 300
+DEFAULT_PICO_SENSOR_SOURCE_ID = "sensor_source:pico_environment"
 DEFAULT_PROMPT_WINDOW_RECENT_TURN_LIMIT = 30
 DEFAULT_PROMPT_WINDOW_RECENT_TURN_MINUTES = 30
 # 推論と本文を合わせた出力予算の初期値。モデルの最大出力容量ではない。
@@ -180,6 +181,33 @@ def build_default_periodic_thought_topics() -> list[dict]:
     return [build_default_elyth_periodic_thought_topic()]
 
 
+def build_default_pico_sensor_source() -> dict:
+    channels = (
+        ("temperature", "室温（SHT41）", "degC", 0.1, 0.5),
+        ("humidity", "相対湿度（SHT41）", "%", 1, 5),
+        ("illuminance", "照度（VEML7700）", "lux", 10, 100),
+        ("co2", "CO₂濃度（SCD4x）", "ppm", 30, 300),
+    )
+    return {
+        "sensor_source_id": DEFAULT_PICO_SENSOR_SOURCE_ID,
+        "display_name": "Pico環境センサー",
+        "producer_client_id": "pico-environment-main",
+        "enabled": False,
+        "place_ref": None,
+        "source_owner": "self",
+        "max_age_seconds": 120,
+        "channels": [{"channel_id": channel, "display_name": label, "kind": "measurement",
+                      "value_type": "number", "unit": unit}
+                     for channel, label, unit, _, _ in channels],
+        "watcher": {
+            "poll_interval_seconds": 10,
+            "channels": {channel: {"enabled": True, "comparison_interval_seconds": 10,
+                                   "steady_delta": steady, "rapid_delta": rapid}
+                         for channel, _, _, steady, rapid in channels},
+        },
+    }
+
+
 def build_default_state() -> dict:
     server_id = f"server:{uuid.uuid4().hex}"
     return {
@@ -233,7 +261,8 @@ def build_default_state() -> dict:
             DEFAULT_AVATAR_ID: build_default_avatar(),
         },
         "camera_sources": {},
-        "environment_settings": {"image_max_age_seconds": 300, "places": [], "sensor_sources": []},
+        "environment_settings": {"image_max_age_seconds": 300, "places": [],
+                                 "sensor_sources": [build_default_pico_sensor_source()]},
         "mcp_servers": {
             DEFAULT_ELYTH_MCP_SERVER_ID: build_default_elyth_mcp_server(),
             DEFAULT_ESTAT_MCP_SERVER_ID: build_default_estat_mcp_server(),

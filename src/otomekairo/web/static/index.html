@@ -1237,12 +1237,12 @@
             </fieldset>
             <hr class="settings-separator watcher-section-separator">
             <p id="sensor-watcher-missing" class="field-hint" hidden>センサーが登録されていません。</p>
-            <div id="sensor-watcher-setup" class="selector-row" hidden>
-              <button type="button" id="create-sensor-watcher" class="plain-button">監視設定を作成</button>
-            </div>
             <fieldset id="sensor-watcher-settings" class="settings-group">
               <legend>センサー共通の取得設定</legend>
               <div class="settings-list">
+                <label class="checkbox-field">センサーを使用する
+                  <input id="sensor-source-enabled" type="checkbox">
+                </label>
                 <div class="setting-row">
                   <label for="sensor-watcher-poll-interval">取得間隔（秒）:</label>
                   <input id="sensor-watcher-poll-interval" class="field-width-short" type="number" min="0.1" step="any">

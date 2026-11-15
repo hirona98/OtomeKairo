@@ -54,14 +54,14 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0005", ATTRS{seria
 
 ## OtomeKairoの登録と起動
 
-観測入力APIで上表の4つのnumber型measurement channelを持つsourceを登録する。既定のsource IDは`sensor_source:pico_environment`、producer clientは`pico-environment-main`。自身の観測として採用する場合は`source_owner=self`とする。場所は実際の設置場所を登録し、未設定なら`place_ref=null`を保持する。運用例では`max_age_seconds=120`とする。
+新規設定DBはPico sourceと監視設定を既定で持つため、監視設定の手動作成は不要である。既定定義と数値は[観測入力API](../../docs/design/api/観測入力.md#環境センサーWatcher設定)を正とする。測定を始めるときはWeb UIのWatcherで「センサーを使用する」をONにする。設置場所や取得・分類の条件を変える場合は保存済み設定を編集する。
 
 ```bash
 ./scripts/ensure_editable_install.sh connectors/pico_environment/.venv connectors/pico_environment otomekairo_pico_environment_connector
 cp connectors/pico_environment/config.example.json connectors/pico_environment/config.local.json
 ```
 
-起動用JSONの形は[config.example.json](config.example.json)に揃え、動作設定はWeb UIのWatcherで明示的に作成・保存する。
+起動用JSONの形は[config.example.json](config.example.json)に揃え、動作設定はWeb UIのWatcherで初回から編集・保存できる。
 
 `config.local.json`の`serial_port`を確認済みの`/dev/serial/by-id/`へ変更する。ローカルJSONは接続・機器の起動設定だけを持ち、各fieldは必須。取得間隔・分類・通知設定はWeb UIのWatcherで設定し、本体の設定DBから取得する。`config_db_path`は設定ファイルからの相対パス、または絶対パスで指定する。共有tokenはそのDBから読み取り専用で取得し、別ファイルへ複製しない。`tls_verify=false`の例は同一PCの自己署名HTTPS用である。
 
@@ -70,7 +70,7 @@ connectors/pico_environment/.venv/bin/python -m otomekairo_pico_environment_conn
 connectors/pico_environment/.venv/bin/python -m otomekairo_pico_environment_connector --config connectors/pico_environment/config.local.json
 ```
 
-`--once`は1回分の報告を表示し、失敗channelがあれば終了コード2を返す。監視設定は[watcher.example.json](watcher.example.json)を参考にWeb UIのWatcherで作成・保存する。未設定のまま起動すると明示失敗する。通常起動は設定された取得間隔で測定する。sourceを無効にすると取得を休止し、有効化すると再開する。未登録・producerやchannelの不一致・設定不正は明示失敗とする。
+`--once`は1回分の報告を表示し、失敗channelがあれば終了コード2を返す。監視設定は本体の保存済み既定値を使用し、Web UIのWatcherで編集する。[watcher.example.json](watcher.example.json)は定義の参照例である。通常起動は設定された取得間隔で測定する。sourceを無効にすると取得を休止し、有効化すると再開する。未登録・producerやchannelの不一致・設定不正は明示失敗とする。
 USB切断や不正な応答は全channelの失敗を報告する。機器単位の測定失敗は該当channelだけを失敗にし、同じ機器を次の周期で再試行する。HTTPの接続失敗・5xxは同じserverを再試行し、4xxは終了する。
 
 `scripts/prepare_service_env.sh`はこのproducer用venvも準備する。`config.local.json`がある場合、`scripts/run_service_all.sh`が既存process群と同じlifecycleで起動する。現在値は`GET /api/inspection/current-state`の`surroundings`で確認できる。観測APIへの報告はruntimeだけを更新する。急変通知は次の条件でAPI起床を呼び出す。

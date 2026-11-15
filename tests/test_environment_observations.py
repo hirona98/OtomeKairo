@@ -321,3 +321,36 @@ def test_observation_http_routes_preserve_authentication_and_body(method, path, 
     expected = ('fixture-token',) if method == 'GET' else ('fixture-token', {'fixture': 0})
     call.assert_called_once_with(*expected)
     handler._write_success.assert_called_once_with(200, {'accepted': True})
+
+
+def test_fresh_install_exposes_ready_sensor_watcher_and_preserves_edits(tmp_path):
+    service = OtomeKairoService(root_dir=tmp_path)
+    token = service.acquire_console_access_token()['console_access_token']
+    definition = service.get_environment_editor_state(token)
+    source = next(s for s in definition['sensor_sources'] if s['sensor_source_id'] == 'sensor_source:pico_environment')
+    assert source['enabled'] is False
+    watcher = service.get_sensor_runtime_config(token, source['sensor_source_id'])['sensor_source']['watcher']
+    assert watcher['poll_interval_seconds'] == 10
+    assert set(watcher['channels']) == {'temperature', 'humidity', 'illuminance', 'co2'}
+    assert all(c['enabled'] and c['comparison_interval_seconds'] == 10 for c in watcher['channels'].values())
+    source['enabled'] = True
+    source['watcher']['channels']['temperature']['comparison_interval_seconds'] = 300
+    service.replace_environment_editor_state(token, definition)
+    restarted = OtomeKairoService(root_dir=tmp_path)
+    persisted_source = restarted.get_sensor_runtime_config(token, source['sensor_source_id'])['sensor_source']
+    assert persisted_source['enabled'] is True
+    persisted = persisted_source['watcher']
+    assert persisted['channels']['temperature']['comparison_interval_seconds'] == 300
+    assert persisted['channels']['illuminance']['comparison_interval_seconds'] == 10
+
+
+def test_sensor_watcher_cannot_be_removed_to_restore_a_manual_setup_state(tmp_path):
+    service = OtomeKairoService(root_dir=tmp_path)
+    token = service.acquire_console_access_token()['console_access_token']
+    definition = service.get_environment_editor_state(token)
+    source = next(s for s in definition['sensor_sources'] if s['sensor_source_id'] == 'sensor_source:pico_environment')
+    del source['watcher']
+    with pytest.raises(ServiceError) as caught:
+        service.replace_environment_editor_state(token, definition)
+    assert caught.value.error_code == 'invalid_sensor_watcher'
+    assert 'watcher' in service.get_sensor_runtime_config(token, source['sensor_source_id'])['sensor_source']

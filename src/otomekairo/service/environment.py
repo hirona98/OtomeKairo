@@ -41,7 +41,7 @@ class ServiceEnvironmentMixin:
         if source is None:
             raise ServiceError(404, "sensor_source_not_found", "Sensor source is not registered.")
         if "watcher" not in source:
-            raise ServiceError(409, "sensor_watcher_not_configured", "Configure the sensor watcher in the Web UI.")
+            raise ServiceError(409, "sensor_watcher_not_configured", "Sensor watcher runtime configuration is missing.")
         return {"sensor_source": deepcopy(source)}
 
     def submit_sensor_observations(self, token: str | None, payload: Any) -> dict[str, Any]:

@@ -4,6 +4,7 @@ import math
 from copy import deepcopy
 from typing import Any
 
+from otomekairo.defaults import DEFAULT_PICO_SENSOR_SOURCE_ID
 from otomekairo.observations.models import MAX_SENSOR_OBSERVATIONS, ObservationError
 
 
@@ -49,6 +50,8 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
             source_fields.add("watcher")
         source = exact_fields(raw, source_fields, code)
         ref = nonempty(source["sensor_source_id"], code, "sensor_source:")
+        if ref == DEFAULT_PICO_SENSOR_SOURCE_ID and "watcher" not in source:
+            raise ObservationError("invalid_sensor_watcher", "The sensor source requires its watcher settings.")
         if ref in sources:
             raise ObservationError(code, "Sensor source IDs must be unique.")
         sources.add(ref)

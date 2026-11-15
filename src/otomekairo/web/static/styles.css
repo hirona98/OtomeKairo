@@ -1320,10 +1320,6 @@ input[type="checkbox"]:disabled {
   font-size: var(--label-size);
 }
 
-.selector-row[hidden] {
-  display: none;
-}
-
 .selector-row select {
   min-width: 0;
   flex: 1 1 240px;
