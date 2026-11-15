@@ -860,19 +860,21 @@
 
           <section class="tab-page" data-page="system">
             <p class="field-hint">OtomeKairoサーバー内部のスケジュールで発生する定期思考を設定します。外部Watcherからのwakeには適用されません。</p>
-            <fieldset class="settings-group">
-              <legend>定期思考</legend>
-              <div class="settings-list">
-                <label class="checkbox-field">定期思考を有効にする
-                  <input id="current-wake-enabled" type="checkbox">
-                </label>
-                <div class="setting-row">
-                  <label for="current-wake-interval">定期思考間隔:</label>
-                  <div class="inline-suffix-control">
-                    <input class="field-width-short" id="current-wake-interval" type="number" min="0" step="any">
-                    <span>分</span>
-                  </div>
+            <div class="settings-list ungrouped-settings">
+              <label class="checkbox-field">定期思考を有効にする
+                <input id="current-wake-enabled" type="checkbox">
+              </label>
+              <div class="setting-row">
+                <label for="current-wake-interval">定期思考間隔:</label>
+                <div class="inline-suffix-control">
+                  <input class="field-width-short" id="current-wake-interval" type="number" min="0" step="any">
+                  <span>分</span>
                 </div>
+              </div>
+            </div>
+            <fieldset class="settings-group">
+              <legend>照度関連設定</legend>
+              <div class="settings-list">
                 <label class="checkbox-field">照度に応じて定期思考間隔を切り替える
                   <input id="current-light-enabled" type="checkbox">
                 </label>
@@ -899,24 +901,26 @@
                 </div>
                 <div id="current-light-guidance"></div>
                 <p class="field-hint">両照度の間では直前の明暗を維持します。起動時は明状態です。照度が利用できない間は自動の定期思考を保留します。</p>
-                <div class="setting-row">
-                  <label for="current-thinking-level">発話頻度:</label>
-                  <div class="inline-suffix-control">
-                    <input class="field-width-short" id="current-thinking-level" type="number" min="1" max="10">
-                    <span>1控えめ / 5標準 / 10多め</span>
-                  </div>
-                </div>
-                <div class="setting-row">
-                  <label for="run-once-background-thinking">手動実行:</label>
-                  <div class="console-control-with-hint">
-                    <div class="inline-control-row">
-                      <button type="button" id="run-once-background-thinking">単発実行</button>
-                    </div>
-                    <p class="field-hint">押してから3秒後に、保存済み設定で定期思考を1回実行します。自動実行が無効でも使えます。</p>
-                  </div>
-                </div>
               </div>
             </fieldset>
+            <div class="settings-list ungrouped-settings">
+              <div class="setting-row">
+                <label for="current-thinking-level">発話頻度:</label>
+                <div class="inline-suffix-control">
+                  <input class="field-width-short" id="current-thinking-level" type="number" min="1" max="10">
+                  <span>1控えめ / 5標準 / 10多め</span>
+                </div>
+              </div>
+              <div class="setting-row">
+                <label for="run-once-background-thinking">手動実行:</label>
+                <div class="console-control-with-hint">
+                  <div class="inline-control-row">
+                    <button type="button" id="run-once-background-thinking">単発実行</button>
+                  </div>
+                  <p class="field-hint">押してから3秒後に、保存済み設定で定期思考を1回実行します。自動実行が無効でも使えます。</p>
+                </div>
+              </div>
+            </div>
           </section>
 
           <section class="tab-page" data-page="periodic-thought-topics">

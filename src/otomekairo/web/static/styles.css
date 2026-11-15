@@ -1343,7 +1343,8 @@ input[type="checkbox"]:disabled {
 }
 
 /* 枠外の名前行を、下のグループ内の入力と左端を揃える。 */
-.tab-page > .setting-row {
+.tab-page > .setting-row,
+.tab-page > .ungrouped-settings {
   margin-inline: calc(var(--settings-group-padding) + var(--settings-group-border-width));
 }
 
