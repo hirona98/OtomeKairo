@@ -1334,6 +1334,10 @@ input[type="checkbox"]:disabled {
   border-top: 1px solid var(--line);
 }
 
+.watcher-section-separator {
+  margin-block: 24px;
+}
+
 .tab-page > .selector-row + .settings-separator {
   margin-top: 12px;
 }

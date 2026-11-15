@@ -98,12 +98,10 @@ def validate_sensor_watcher(value: Any, channels: list[dict[str, Any]]) -> None:
         raise ObservationError(code, "A sensor watcher requires numeric channels.")
     thresholds = exact_fields(watcher["channels"], numeric, code)
     for raw in thresholds.values():
-        exact_fields(raw, {"enabled", "comparison_interval_seconds", "steady_delta", "rapid_delta",
-                           "min_wake_interval_seconds", "request_timeout_seconds"}, code)
+        exact_fields(raw, {"enabled", "comparison_interval_seconds", "steady_delta", "rapid_delta"}, code)
         if type(raw["enabled"]) is not bool:
             raise ObservationError(code, "Channel wake enabled must be a boolean.")
-        for key in ("comparison_interval_seconds", "min_wake_interval_seconds", "request_timeout_seconds"):
-            finite_number(raw[key], code, minimum=0, strict=True)
+        finite_number(raw["comparison_interval_seconds"], code, minimum=0, strict=True)
         if raw["comparison_interval_seconds"] < watcher["poll_interval_seconds"]:
             raise ObservationError(code, "Comparison interval must cover the polling interval.")
         finite_number(raw["steady_delta"], code, minimum=0)

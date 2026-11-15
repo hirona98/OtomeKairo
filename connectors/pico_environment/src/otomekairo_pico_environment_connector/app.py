@@ -192,7 +192,7 @@ def run(config: Config, *, once: bool = False) -> int:
                     runtime = updated
                     next_sample_at = 0.0
                 if not once and started < next_sample_at:
-                    notifier.flush(now=time.monotonic())
+                    notifier.flush()
                     time.sleep(min(10, next_sample_at - started))
                     continue
                 payload = poll_once(config, api, tracker, runtime)
@@ -205,7 +205,7 @@ def run(config: Config, *, once: bool = False) -> int:
                 if once:
                     print(json.dumps(payload if payload is not None else {"status": "disabled"}, ensure_ascii=False, allow_nan=False))
                     return 0 if payload is None or all(sample["status"] == "succeeded" for sample in payload["samples"]) else 2
-                notifier.observe(payload, now=time.monotonic())
+                notifier.observe(payload)
             time.sleep(max(0, min(runtime.poll_interval_seconds, 10) - (time.monotonic() - started)))
     finally:
         notifier.close()

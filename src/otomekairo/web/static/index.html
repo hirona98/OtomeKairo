@@ -877,10 +877,6 @@
                   <input id="current-light-enabled" type="checkbox">
                 </label>
                 <div class="setting-row">
-                  <label for="current-light-source">照度センサー:</label>
-                  <select id="current-light-source" class="field-width-long"></select>
-                </div>
-                <div class="setting-row">
                   <label for="current-dark-interval">暗い時の定期思考間隔:</label>
                   <div class="inline-suffix-control">
                     <input id="current-dark-interval" class="field-width-short" type="number" min="1" step="1">
@@ -1189,7 +1185,7 @@
 
           <section class="tab-page" data-page="watcher">
             <p class="console-info-box">Watcherは外部の変化を監視し、検出時に <code id="watcher-wake-api-url"></code>
-              へwakeを送信して即時に判断を開始します。定期思考の有効状態と実行間隔は適用されません。最小wake間隔は連続通知だけを抑制します。</p>
+              へwakeを送信して即時に判断を開始します。定期思考の有効状態と実行間隔は適用されません。</p>
             <div class="selector-row">
               <select id="watcher-select"></select>
             </div>
@@ -1239,9 +1235,9 @@
                 </div>
               </div>
             </fieldset>
-            <hr class="settings-separator">
-            <div class="selector-row">
-              <select id="sensor-watcher-select"></select>
+            <hr class="settings-separator watcher-section-separator">
+            <p id="sensor-watcher-missing" class="field-hint" hidden>センサーが登録されていません。</p>
+            <div id="sensor-watcher-setup" class="selector-row" hidden>
               <button type="button" id="create-sensor-watcher" class="plain-button">監視設定を作成</button>
             </div>
             <fieldset id="sensor-watcher-settings" class="settings-group">

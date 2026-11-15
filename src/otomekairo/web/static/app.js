@@ -11,7 +11,6 @@ const state = {
   desktopCaptureSettings: null,
   camera: null,
   environment: null,
-  selectedSensorWatcherSourceId: "",
   mcp: null,
   agentSkills: null,
   agentSkillInspection: null,
@@ -3578,11 +3577,10 @@ function syncCurrent() {
     ),
   };
   if (boolValue("current-light-enabled")) {
-    const selection = element("current-light-source").value;
-    if (!selection) throw new Error("照度センサーを選択してください。");
-    const [sourceId, channelId] = JSON.parse(selection);
+    const source = picoSensorSource();
+    if (!source) throw new Error("センサーが登録されていません。");
     state.editor.current.wake_policy.illuminance = {
-      sensor_source_id: sourceId, channel_id: channelId,
+      sensor_source_id: source.sensor_source_id, channel_id: "illuminance",
       dark_interval_seconds: requiredNumber("current-dark-interval"),
       dark_lux: requiredNumber("current-dark-lux"),
       bright_lux: requiredNumber("current-bright-lux"),
@@ -3865,24 +3863,13 @@ function requiredNumber(id) {
 
 function illuminanceControlsEnabled() {
   const enabled = boolValue("current-light-enabled");
-  for (const id of ["current-light-source", "current-dark-interval", "current-dark-lux", "current-bright-lux"]) {
+  for (const id of ["current-dark-interval", "current-dark-lux", "current-bright-lux"]) {
     element(id).disabled = !enabled;
   }
 }
 
 function renderIlluminancePolicy(policy) {
-  const select = element("current-light-source");
-  select.replaceChildren();
-  for (const source of state.environment.sensor_sources) {
-    for (const channel of source.channels) {
-      if (channel.kind !== "measurement" || channel.value_type !== "number" || channel.unit !== "lux") continue;
-      const option = document.createElement("option");
-      option.value = JSON.stringify([source.sensor_source_id, channel.channel_id]);
-      option.textContent = `${source.display_name} / ${channel.display_name}`;
-      select.append(option);
-    }
-  }
-  if (policy) select.value = JSON.stringify([policy.sensor_source_id, policy.channel_id]);
+  element("current-light-enabled").disabled = !picoSensorSource();
   element("current-light-enabled").checked = Boolean(policy);
   element("current-dark-interval").value = policy?.dark_interval_seconds ?? 1800;
   element("current-dark-lux").value = policy?.dark_lux ?? 10;
@@ -3891,17 +3878,12 @@ function renderIlluminancePolicy(policy) {
   element("current-light-guidance").replaceChildren(sensorReferenceHint("lux"));
 }
 
-function sensorWatcherSources() {
-  return (state.environment?.sensor_sources || []).filter((source) =>
-    source.channels.some((c) => c.kind === "measurement" && c.value_type === "number"));
-}
-
-function selectedSensorWatcherSource() {
-  return arrayById(sensorWatcherSources(), "sensor_source_id", state.selectedSensorWatcherSourceId);
+function picoSensorSource() {
+  return arrayById(state.environment?.sensor_sources || [], "sensor_source_id", "sensor_source:pico_environment");
 }
 
 function createSensorWatcher() {
-  const source = selectedSensorWatcherSource();
+  const source = picoSensorSource();
   if (!source || source.watcher) return;
   const initialThresholds = {temperature: [0.1, 0.5], humidity: [1, 5], illuminance: [10, 100], co2: [30, 300]};
   const channels = {};
@@ -3909,7 +3891,7 @@ function createSensorWatcher() {
     if (channel.kind !== "measurement" || channel.value_type !== "number") continue;
     const [steady, rapid] = initialThresholds[channel.channel_id] ?? [1, 5];
     channels[channel.channel_id] = {enabled: true, comparison_interval_seconds: 10,
-      steady_delta: steady, rapid_delta: rapid, min_wake_interval_seconds: 120, request_timeout_seconds: 120};
+      steady_delta: steady, rapid_delta: rapid};
   }
   source.watcher = {poll_interval_seconds: 10, channels};
   renderSensorWatcher();
@@ -3957,11 +3939,9 @@ function sensorReferenceHint(unit) {
 }
 
 function renderSensorWatcher() {
-  const sources = sensorWatcherSources();
-  state.selectedSensorWatcherSourceId = selectedOrFirst(sources, "sensor_source_id", state.selectedSensorWatcherSourceId);
-  setSelectOptions(element("sensor-watcher-select"), sources, "sensor_source_id", state.selectedSensorWatcherSourceId);
-  element("sensor-watcher-select").disabled = !sources.length;
-  const source = selectedSensorWatcherSource();
+  const source = picoSensorSource();
+  element("sensor-watcher-missing").hidden = Boolean(source);
+  element("sensor-watcher-setup").hidden = !source || Boolean(source.watcher);
   const watcher = source?.watcher;
   element("create-sensor-watcher").disabled = !source || Boolean(watcher);
   element("sensor-watcher-settings").disabled = !watcher;
@@ -3992,8 +3972,6 @@ function renderSensorWatcher() {
       ["comparison_interval_seconds", "比較する時間差", "秒前"],
       ["steady_delta", "ほぼ同じとする差", channel.unit],
       ["rapid_delta", "急変とする差", channel.unit],
-      ["min_wake_interval_seconds", "最小wake間隔", "秒"],
-      ["request_timeout_seconds", "wakeタイムアウト", "秒"],
     ]) {
       const row = document.createElement("div");
       row.className = "setting-row";
@@ -4019,7 +3997,7 @@ function renderSensorWatcher() {
     }
     const hint = document.createElement("p");
     hint.className = "field-hint";
-    hint.textContent = "指定した時間前に最も近い測定値と比較します。必要な履歴がそろうまでは比較待ちになります。通知間隔はこのセンサーだけに適用します。";
+    hint.textContent = "指定した時間前に最も近い測定値と比較します。必要な履歴がそろうまでは比較待ちになります。";
     list.append(hint, sensorReferenceHint(channel.unit));
     if (channel.unit === "lux" || channel.unit === "ppm") {
       const deltaHint = document.createElement("p");
@@ -4035,7 +4013,7 @@ function renderSensorWatcher() {
 }
 
 function syncSensorWatcher() {
-  const source = selectedSensorWatcherSource();
+  const source = picoSensorSource();
   if (!source?.watcher) return;
   source.watcher.poll_interval_seconds = requiredNumber("sensor-watcher-poll-interval");
   for (const input of element("sensor-watcher-channels").querySelectorAll("input")) {
@@ -4937,11 +4915,6 @@ function bindEvents() {
   element("camera-display-name").addEventListener("input", updateCameraGeneratedIds);
   element("current-light-enabled").addEventListener("change", illuminanceControlsEnabled);
   element("create-sensor-watcher").addEventListener("click", createSensorWatcher);
-  bindCollectionSelect("sensor-watcher-select", {
-    sync: syncSensorWatcher,
-    setSelected: (id) => { state.selectedSensorWatcherSourceId = id; },
-    render: renderSensorWatcher,
-  });
   bindCollectionSelect("watcher-select", {
     sync: syncWatcher,
     setSelected: (id) => {

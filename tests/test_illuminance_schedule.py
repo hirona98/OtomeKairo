@@ -28,8 +28,7 @@ def setup(tmp_path):
                       'value_type': 'number', 'unit': 'lux'}],
         'watcher': {'poll_interval_seconds': 10,
                     'channels': {'illuminance': {'enabled': True, 'comparison_interval_seconds': 10,
-                      'steady_delta': 10, 'rapid_delta': 100,
-                      'min_wake_interval_seconds': 120, 'request_timeout_seconds': 120}}}}]}
+                      'steady_delta': 10, 'rapid_delta': 100}}}}]}
     service.replace_environment_editor_state(token, environment)
     policy = {'mode': 'interval', 'interval_seconds': 300, 'illuminance': {
         'sensor_source_id': 'sensor_source:room', 'channel_id': 'illuminance',
@@ -137,7 +136,7 @@ def test_lux_source_must_be_explicit_and_cannot_be_removed_while_referenced(setu
     assert interval(setup)['interval_seconds'] == 300
 
 
-@pytest.mark.parametrize('key,value', [('enabled', 'true'), ('comparison_interval_seconds', 1), ('request_timeout_seconds', 0)])
+@pytest.mark.parametrize('key,value', [('enabled', 'true'), ('comparison_interval_seconds', 1), ('steady_delta', -1)])
 def test_sensor_watcher_validation(setup, key, value):
     environment = deepcopy(setup[2])
     environment['sensor_sources'][0]['watcher']['channels']['illuminance'][key] = value
@@ -149,11 +148,11 @@ def test_sensor_watcher_validation(setup, key, value):
 def test_watcher_settings_persist_without_invalidating_current_reading(setup):
     service, token, environment, _ = setup
     measure(setup, 5)
-    environment['sensor_sources'][0]['watcher']['channels']['illuminance']['min_wake_interval_seconds'] = 300
+    environment['sensor_sources'][0]['watcher']['channels']['illuminance']['comparison_interval_seconds'] = 300
     service.replace_environment_editor_state(token, environment)
     assert interval(setup)['interval_seconds'] == 1800
     response = service.get_sensor_runtime_config(token, 'sensor_source:room')
-    assert response['sensor_source']['watcher']['channels']['illuminance']['min_wake_interval_seconds'] == 300
+    assert response['sensor_source']['watcher']['channels']['illuminance']['comparison_interval_seconds'] == 300
     with pytest.raises(ServiceError):
         service.get_sensor_runtime_config('wrong', 'sensor_source:room')
     with pytest.raises(ServiceError) as caught:
@@ -183,21 +182,18 @@ def test_independent_channel_times_survive_config_save_and_runtime_read(setup):
                                'value_type': 'number', 'unit': 'ppm'})
     source['watcher']['channels']['co2'] = {
         'enabled': False, 'comparison_interval_seconds': 300,
-        'steady_delta': 30, 'rapid_delta': 300,
-        'min_wake_interval_seconds': 600, 'request_timeout_seconds': 90}
+        'steady_delta': 30, 'rapid_delta': 300}
     response = service.replace_environment_editor_state(token, environment)
     assert response == environment
     runtime = service.get_sensor_runtime_config(token, source['sensor_source_id'])['sensor_source']['watcher']
     assert runtime['poll_interval_seconds'] == 10
     assert runtime['channels']['illuminance']['comparison_interval_seconds'] == 10
     assert runtime['channels']['co2']['comparison_interval_seconds'] == 300
-    assert runtime['channels']['illuminance']['min_wake_interval_seconds'] == 120
-    assert runtime['channels']['co2']['min_wake_interval_seconds'] == 600
     assert runtime['channels']['co2']['enabled'] is False
 
 
 @pytest.mark.parametrize('key,value', [('comparison_interval_seconds', True), ('comparison_interval_seconds', float('inf')),
-                                     ('min_wake_interval_seconds', 0), ('request_timeout_seconds', 0)])
+                                     ('comparison_interval_seconds', 0), ('comparison_interval_seconds', -1)])
 def test_per_channel_time_values_must_be_finite_positive_numbers(setup, key, value):
     service, token, environment, _ = setup
     environment['sensor_sources'][0]['watcher']['channels']['illuminance'][key] = value

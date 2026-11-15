@@ -5,33 +5,25 @@
       "steady_delta": 0.1,
       "rapid_delta": 0.5,
       "enabled": true,
-      "comparison_interval_seconds": 10,
-      "min_wake_interval_seconds": 120,
-      "request_timeout_seconds": 120
+      "comparison_interval_seconds": 10
     },
     "humidity": {
       "steady_delta": 1,
       "rapid_delta": 5,
       "enabled": true,
-      "comparison_interval_seconds": 10,
-      "min_wake_interval_seconds": 120,
-      "request_timeout_seconds": 120
+      "comparison_interval_seconds": 10
     },
     "illuminance": {
       "steady_delta": 10,
       "rapid_delta": 100,
       "enabled": true,
-      "comparison_interval_seconds": 10,
-      "min_wake_interval_seconds": 120,
-      "request_timeout_seconds": 120
+      "comparison_interval_seconds": 10
     },
     "co2": {
       "steady_delta": 30,
       "rapid_delta": 300,
       "enabled": true,
-      "comparison_interval_seconds": 10,
-      "min_wake_interval_seconds": 120,
-      "request_timeout_seconds": 120
+      "comparison_interval_seconds": 10
     }
   }
 }
