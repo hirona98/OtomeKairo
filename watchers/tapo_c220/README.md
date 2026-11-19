@@ -13,7 +13,7 @@
 
 ## 設定
 
-OtomeKairo 側の `camera_source.watcher` を正本にする。
+OtomeKairo 側の `camera_source.watcher` を正本にし、Web UIの「接続」→「カメラ」で対象を選び、「カメラモーション」を編集する。
 watcher は `config.db` から `console_access_token` と登録済みの `watcher_id` を読む。
 watcher 用の `config.local.json` は作成しない。
 

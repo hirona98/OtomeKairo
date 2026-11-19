@@ -27,7 +27,6 @@ const state = {
   // memory_set_id ごとの下書きメタ（server 未保存 / 記憶複製元）
   memoryDraftMeta: {},
   selectedCameraId: "",
-  selectedWatcherSourceId: "",
   selectedMcpId: "",
   selectedAgentSkillSourceId: "",
   selectedPeriodicThoughtTopicId: "",
@@ -2560,6 +2559,11 @@ async function saveSettings({ closeAfterSave = false } = {}) {
       showNotice(`カメラの表示名「${duplicateCameraName}」が重複しています。`, true);
       return;
     }
+    const selectedCameraName = arrayById(
+      state.camera.camera_sources,
+      "vision_source_id",
+      state.selectedCameraId,
+    )?.display_name.trim();
     const duplicateMcpName = findDuplicateName(
       (state.mcp?.mcp_servers || []).map((server) => server.mcp_server_id),
     );
@@ -2647,6 +2651,7 @@ async function saveSettings({ closeAfterSave = false } = {}) {
     state.editor = clone(editor);
     state.avatarSpeech = clone(avatarSpeech);
     state.camera = clone(camera);
+    state.selectedCameraId = arrayById(camera.camera_sources, "display_name", selectedCameraName)?.vision_source_id || "";
     state.environment = clone(environment);
     state.mcp = clone(mcp);
     state.agentSkills = clone(agentSkills);
@@ -2683,7 +2688,10 @@ function renderSettings() {
   renderPersona();
   renderModel();
   renderMemory();
-  renderCapabilities();
+  renderCamera();
+  renderSensorSettings();
+  renderMcp();
+  renderAgentSkills();
   renderPreSendCheck();
   renderApiDocumentation();
 }
@@ -2691,7 +2699,6 @@ function renderSettings() {
 function renderApiDocumentation() {
   const baseUrl = window.location.origin;
   element("api-doc-base-url").textContent = baseUrl;
-  element("watcher-wake-api-url").textContent = `${baseUrl}/api/wake`;
   const sections = state.apiDocs?.sections || [];
   const documents = sections.map((section) => {
     const details = document.createElement("details");
@@ -3752,14 +3759,6 @@ function preferredLlmApiKey() {
   return typeof preset?.api_key === "string" ? preset.api_key.trim() : "";
 }
 
-function renderCapabilities() {
-  renderCamera();
-  renderMcp();
-  renderAgentSkills();
-  renderWatcher();
-  renderSensorWatcher();
-}
-
 function setCollectionEditorEnabled(selectId, fieldsetSelector, deleteAction, hasItems) {
   // 0 件のときは選択・枠外の名前・編集欄・削除を無効化し、追加だけ残す。
   // data-collection-editor は編集 fieldset または編集行に付ける。
@@ -3796,30 +3795,29 @@ function renderCamera() {
   setCollectionEditorEnabled("camera-select", "fieldset.settings-group", "delete-camera", hasCamera);
   const camera = arrayById(cameras, "vision_source_id", state.selectedCameraId);
   const connection = camera?.connection || {};
+  const watcher = camera?.watcher;
   element("camera-display-name").value = camera?.display_name || "";
   element("camera-enabled").checked = camera?.enabled === true;
   element("camera-host").value = connection.host || "";
   element("camera-username").value = connection.camera_username || "";
   element("camera-password").value = connection.camera_password || "";
-  element("camera-connector-kind").value = camera?.connector_kind || "tapo_c220";
-  element("camera-client-id").value = camera?.client_id || "tapo-c220-connector-main";
-  element("camera-vision-source-id").value = camera?.vision_source_id || "";
-  element("camera-watcher-id").value = cameraWatcher(camera).watcher_id;
+  element("camera-connector-kind").value = camera?.connector_kind ?? "";
+  element("camera-client-id").value = camera?.client_id ?? "";
+  element("camera-watcher-enabled").checked = watcher?.enabled === true;
+  element("camera-watcher-poll-interval").valueAsNumber = watcher?.poll_interval_seconds ?? NaN;
+  element("camera-watcher-min-wake-interval").valueAsNumber = watcher?.min_wake_interval_seconds ?? NaN;
+  element("camera-watcher-motion-threshold").valueAsNumber = watcher?.motion_ratio_threshold ?? NaN;
+  element("camera-watcher-pixel-threshold").valueAsNumber = watcher?.pixel_diff_threshold ?? NaN;
+  element("camera-watcher-resize-width").valueAsNumber = watcher?.resize_width ?? NaN;
+  updateCameraGeneratedIds();
 }
 
 function updateCameraGeneratedIds() {
-  const camera = arrayById(state.camera.camera_sources, "vision_source_id", state.selectedCameraId);
-  if (!camera) {
-    return;
-  }
-  const draft = {
-    ...camera,
-    display_name: textValue("camera-display-name"),
-  };
   // 保存時にserverが生成するIDを入力中の表示名から先に表示する。
-  draft.vision_source_id = defaultVisionSourceId(draft);
-  element("camera-vision-source-id").value = draft.vision_source_id;
-  element("camera-watcher-id").value = defaultWatcherId(draft);
+  const name = textValue("camera-display-name").trim();
+  const suffix = name ? identifierSuffix(name) || "camera" : "";
+  element("camera-vision-source-id").value = suffix ? `vision_source:${suffix}` : "";
+  element("camera-watcher-id").value = suffix ? `watcher:${suffix}` : "";
 }
 
 function syncCamera() {
@@ -3827,24 +3825,21 @@ function syncCamera() {
   if (!camera) {
     return;
   }
-  const previousVisionSourceId = camera.vision_source_id;
   camera.display_name = textValue("camera-display-name");
   camera.enabled = boolValue("camera-enabled");
-  camera.vision_source_id = defaultVisionSourceId(camera);
-  camera.connector_kind = textValue("camera-connector-kind");
-  camera.client_id = textValue("camera-client-id");
-  camera.kind = "camera";
-  camera.source_owner = "self";
   camera.connection = {
     host: textValue("camera-host"),
     camera_username: textValue("camera-username"),
     camera_password: textValue("camera-password"),
   };
-  camera.watcher = cameraWatcher(camera);
-  state.selectedCameraId = camera.vision_source_id;
-  if (state.selectedWatcherSourceId === previousVisionSourceId) {
-    state.selectedWatcherSourceId = camera.vision_source_id;
-  }
+  const watcher = camera.watcher;
+  watcher.enabled = boolValue("camera-watcher-enabled");
+  // 空欄は下書き上の NaN とし、保存 API へは null として渡して検証する。
+  watcher.poll_interval_seconds = element("camera-watcher-poll-interval").valueAsNumber;
+  watcher.min_wake_interval_seconds = element("camera-watcher-min-wake-interval").valueAsNumber;
+  watcher.motion_ratio_threshold = element("camera-watcher-motion-threshold").valueAsNumber;
+  watcher.pixel_diff_threshold = element("camera-watcher-pixel-threshold").valueAsNumber;
+  watcher.resize_width = element("camera-watcher-resize-width").valueAsNumber;
 }
 
 function minutesToSeconds(id, max = Number.MAX_SAFE_INTEGER) {
@@ -3924,12 +3919,12 @@ function sensorReferenceHint(unit) {
   return container;
 }
 
-function renderSensorWatcher() {
+function renderSensorSettings() {
   const source = picoSensorSource();
-  element("sensor-watcher-missing").hidden = Boolean(source);
+  element("sensor-source-missing").hidden = Boolean(source);
   const watcher = source?.watcher;
   element("sensor-source-enabled").checked = source?.enabled === true;
-  element("sensor-watcher-settings").disabled = !watcher;
+  element("sensor-source-settings").disabled = !watcher;
   element("sensor-watcher-poll-interval").value = watcher?.poll_interval_seconds ?? "";
   const container = element("sensor-watcher-channels");
   container.replaceChildren();
@@ -3940,12 +3935,12 @@ function renderSensorWatcher() {
     const fieldset = document.createElement("fieldset");
     fieldset.className = "settings-group";
     const legend = document.createElement("legend");
-    legend.textContent = `${channel.display_name} Watcher`;
+    legend.textContent = channel.display_name;
     const list = document.createElement("div");
     list.className = "settings-list";
     const checkboxLabel = document.createElement("label");
     checkboxLabel.className = "checkbox-field";
-    checkboxLabel.textContent = "このセンサーの急変によるwakeを有効にする";
+    checkboxLabel.textContent = "急変によるwakeを有効にする";
     const enabled = document.createElement("input");
     enabled.type = "checkbox";
     enabled.checked = settings.enabled;
@@ -3997,7 +3992,7 @@ function renderSensorWatcher() {
   }
 }
 
-function syncSensorWatcher() {
+function syncSensorSettings() {
   const source = picoSensorSource();
   if (!source?.watcher) return;
   source.enabled = boolValue("sensor-source-enabled");
@@ -4006,75 +4001,6 @@ function syncSensorWatcher() {
     source.watcher.channels[input.dataset.channel][input.dataset.setting] =
       input.type === "checkbox" ? input.checked : requiredNumber(input.id);
   }
-}
-
-function renderWatcher() {
-  const cameras = state.camera?.camera_sources || [];
-  const hasWatcher = cameras.length > 0;
-  state.selectedWatcherSourceId = selectedOrFirst(cameras, "vision_source_id", state.selectedWatcherSourceId);
-  setSelectOptions(element("watcher-select"), cameras, "vision_source_id", state.selectedWatcherSourceId);
-  // Watcher はカメラ定義に従属するため、0 件時は入力を無効化する。
-  const watcherSelect = element("watcher-select");
-  watcherSelect.disabled = !hasWatcher;
-  const watcherFieldset = element("camera-watcher-settings");
-  if (watcherFieldset) {
-    watcherFieldset.disabled = !hasWatcher;
-  }
-  const camera = arrayById(state.camera.camera_sources, "vision_source_id", state.selectedWatcherSourceId);
-  const watcher = cameraWatcher(camera);
-  element("watcher-display-name").value = camera?.display_name || "";
-  element("watcher-vision-source-id").value = camera?.vision_source_id || "";
-  element("watcher-enabled").checked = watcher.enabled === true;
-  element("watcher-id").value = watcher.watcher_id;
-  element("watcher-kind").value = `カメラモーション (${watcher.kind})`;
-  element("watcher-poll-interval").value = watcher.poll_interval_seconds;
-  element("watcher-min-wake-interval").value = watcher.min_wake_interval_seconds;
-  element("watcher-motion-threshold").value = watcher.motion_ratio_threshold;
-  element("watcher-pixel-threshold").value = watcher.pixel_diff_threshold;
-  element("watcher-resize-width").value = watcher.resize_width;
-}
-
-function syncWatcher() {
-  const camera = arrayById(state.camera.camera_sources, "vision_source_id", state.selectedWatcherSourceId);
-  if (!camera) {
-    return;
-  }
-  camera.watcher = {
-    enabled: boolValue("watcher-enabled"),
-    watcher_id: defaultWatcherId(camera),
-    kind: "tapo_c220_motion",
-    poll_interval_seconds: numberValue("watcher-poll-interval", 10),
-    min_wake_interval_seconds: numberValue("watcher-min-wake-interval", 30),
-    motion_ratio_threshold: numberValue("watcher-motion-threshold", 0.2),
-    pixel_diff_threshold: intValue("watcher-pixel-threshold", 10),
-    resize_width: intValue("watcher-resize-width", 320),
-  };
-}
-
-function cameraWatcher(camera) {
-  const watcher = camera?.watcher || {};
-  return {
-    enabled: watcher.enabled === true,
-    watcher_id: defaultWatcherId(camera),
-    kind: "tapo_c220_motion",
-    poll_interval_seconds: watcher.poll_interval_seconds ?? 10,
-    min_wake_interval_seconds: watcher.min_wake_interval_seconds ?? 30,
-    motion_ratio_threshold: watcher.motion_ratio_threshold ?? 0.2,
-    pixel_diff_threshold: watcher.pixel_diff_threshold ?? 10,
-    resize_width: watcher.resize_width ?? 320,
-  };
-}
-
-function defaultVisionSourceId(camera) {
-  const displayName = camera?.display_name || "カメラ";
-  const suffix = identifierSuffix(displayName);
-  return `vision_source:${suffix || "camera"}`;
-}
-
-function defaultWatcherId(camera) {
-  const sourceId = camera?.vision_source_id || defaultVisionSourceId(camera);
-  const suffix = identifierSuffix(sourceId.replace(/^vision_source:/, ""));
-  return `watcher:${suffix || "camera"}`;
 }
 
 function identifierSuffix(value) {
@@ -4217,8 +4143,7 @@ function syncAllForms() {
   syncModel();
   syncMemory();
   syncCamera();
-  syncWatcher();
-  syncSensorWatcher();
+  syncSensorSettings();
   syncMcp();
   syncAgentSkills();
   syncPreSendCheck();
@@ -4598,14 +4523,15 @@ function deleteMemory() {
 }
 
 function addCamera() {
-  syncAllForms();
+  syncCamera();
   // 接続情報は空。disabled の接続種別・クライアントと生成 ID 用の構造だけ残す。
   const camera = {
     display_name: uniqueDisplayName(
       state.camera.camera_sources.map((item) => item.display_name),
       "カメラ",
     ),
-    vision_source_id: "",
+    // 保存までは改名で変わらない下書きの選択キーとして使う。
+    vision_source_id: `draft_camera:${idSuffix()}`,
     place_ref: null,
     connector_kind: "tapo_c220",
     client_id: "tapo-c220-connector-main",
@@ -4628,23 +4554,20 @@ function addCamera() {
       resize_width: 320,
     },
   };
-  camera.vision_source_id = defaultVisionSourceId(camera);
-  camera.watcher.watcher_id = defaultWatcherId(camera);
   state.camera.camera_sources.push(camera);
   state.selectedCameraId = camera.vision_source_id;
-  state.selectedWatcherSourceId = camera.vision_source_id;
-  renderCapabilities();
+  renderCamera();
 }
 
 function deleteCamera() {
   removeById(state.camera.camera_sources, "vision_source_id", state.selectedCameraId);
   state.selectedCameraId = state.camera.camera_sources[0]?.vision_source_id || "";
-  state.selectedWatcherSourceId = selectedOrFirst(state.camera.camera_sources, "vision_source_id", state.selectedWatcherSourceId);
-  renderCapabilities();
+  renderCamera();
 }
 
 function addMcp() {
-  syncAllForms();
+  syncPreSendCheckMcpList();
+  syncMcp();
   // 名前以外の編集項目は空。接続クライアントは表示専用の既定値を入れる。
   const id = uniqueDisplayName(
     state.mcp.mcp_servers.map((item) => item.mcp_server_id),
@@ -4663,15 +4586,16 @@ function addMcp() {
     env: {},
   });
   state.selectedMcpId = id;
-  renderCapabilities();
-  renderPreSendCheck();
+  renderMcp();
+  renderPreSendCheckMcpList();
 }
 
 function deleteMcp() {
+  syncPreSendCheckMcpList();
   removeById(state.mcp.mcp_servers, "mcp_server_id", state.selectedMcpId);
   state.selectedMcpId = state.mcp.mcp_servers[0]?.mcp_server_id || "";
-  renderCapabilities();
-  renderPreSendCheck();
+  renderMcp();
+  renderPreSendCheckMcpList();
 }
 
 function addAgentSkillSource() {
@@ -4891,22 +4815,11 @@ function bindEvents() {
     sync: syncCamera,
     setSelected: (id) => {
       state.selectedCameraId = id;
-      state.selectedWatcherSourceId = id;
     },
-    render: () => {
-      renderCamera();
-      renderWatcher();
-    },
+    render: renderCamera,
   });
   element("camera-display-name").addEventListener("input", updateCameraGeneratedIds);
   element("current-light-enabled").addEventListener("change", illuminanceControlsEnabled);
-  bindCollectionSelect("watcher-select", {
-    sync: syncWatcher,
-    setSelected: (id) => {
-      state.selectedWatcherSourceId = id;
-    },
-    render: renderWatcher,
-  });
   bindCollectionSelect("mcp-select", {
     sync: syncMcp,
     setSelected: (id) => {

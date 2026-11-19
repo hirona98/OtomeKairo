@@ -185,6 +185,7 @@
         <optgroup label="接続">
           <option value="desktop">デスクトップ</option>
           <option value="camera">カメラ</option>
+          <option value="sensor">センサ</option>
           <option value="mcp">MCP</option>
           <option value="agent-skills">Agent Skills</option>
           <option value="pre-send-check">プライバシーチェック</option>
@@ -192,7 +193,6 @@
         <optgroup label="自律動作">
           <option value="system">定期思考</option>
           <option value="periodic-thought-topics">定期思考トピック</option>
-          <option value="watcher">Watcher</option>
         </optgroup>
         <optgroup label="情報">
           <option value="api">API説明</option>
@@ -214,13 +214,13 @@
         <div class="settings-navigation-category">接続</div>
         <button type="button" class="settings-nav-button" data-tab="desktop">デスクトップ</button>
         <button type="button" class="settings-nav-button" data-tab="camera">カメラ</button>
+        <button type="button" class="settings-nav-button" data-tab="sensor">センサ</button>
         <button type="button" class="settings-nav-button" data-tab="pre-send-check">プライバシーチェック</button>
         <button type="button" class="settings-nav-button" data-tab="mcp">MCP</button>
         <button type="button" class="settings-nav-button" data-tab="agent-skills">Agent Skills</button>
         <div class="settings-navigation-category">自律動作</div>
         <button type="button" class="settings-nav-button" data-tab="system">定期思考</button>
         <button type="button" class="settings-nav-button" data-tab="periodic-thought-topics">定期思考トピック</button>
-        <button type="button" class="settings-nav-button" data-tab="watcher">Watcher</button>
         <div class="settings-navigation-category">情報</div>
         <button type="button" class="settings-nav-button" data-tab="api">API説明</button>
       </nav>
@@ -1007,6 +1007,54 @@
                 <input id="camera-watcher-id" class="field-width-long" disabled>
               </div>
             </div>
+            <fieldset class="settings-group capability-group" data-collection-editor>
+              <legend>カメラモーション</legend>
+              <div class="settings-list">
+                <label class="checkbox-field">変化検出による即時wakeを有効にする
+                  <input id="camera-watcher-enabled" type="checkbox">
+                </label>
+                <div class="setting-row">
+                  <label for="camera-watcher-poll-interval">監視頻度（秒）:</label>
+                  <input class="field-width-short" id="camera-watcher-poll-interval" type="number" min="0.2" step="0.1">
+                </div>
+                <div class="setting-row">
+                  <label for="camera-watcher-min-wake-interval">最小wake間隔（秒）:</label>
+                  <input class="field-width-short" id="camera-watcher-min-wake-interval" type="number" min="1" step="1">
+                </div>
+                <div class="setting-row">
+                  <label for="camera-watcher-motion-threshold">差分比閾値（0～1）:</label>
+                  <input class="field-width-short" id="camera-watcher-motion-threshold" type="number" min="0.001" max="1"
+                    step="0.001">
+                </div>
+                <div class="setting-row">
+                  <label for="camera-watcher-pixel-threshold">画素差分閾値（1～255）:</label>
+                  <input class="field-width-short" id="camera-watcher-pixel-threshold" type="number" min="1" max="255"
+                    step="1">
+                </div>
+                <div class="setting-row">
+                  <label for="camera-watcher-resize-width">縮小幅:</label>
+                  <input class="field-width-short" id="camera-watcher-resize-width" type="number" min="64" max="1920"
+                    step="1">
+                </div>
+              </div>
+            </fieldset>
+          </section>
+
+          <section class="tab-page" data-page="sensor">
+            <p id="sensor-source-missing" class="field-hint" hidden>センサーが登録されていません。</p>
+            <fieldset id="sensor-source-settings" class="settings-group">
+              <legend>センサー共通の取得設定</legend>
+              <div class="settings-list">
+                <label class="checkbox-field">センサーを使用する
+                  <input id="sensor-source-enabled" type="checkbox">
+                </label>
+                <div class="setting-row">
+                  <label for="sensor-watcher-poll-interval">取得間隔（秒）:</label>
+                  <input id="sensor-watcher-poll-interval" class="field-width-short" type="number" min="0.1" step="any">
+                </div>
+              </div>
+            </fieldset>
+            <div id="sensor-watcher-channels"></div>
           </section>
 
           <section class="tab-page" data-page="mcp">
@@ -1185,75 +1233,6 @@
                 </div>
               </div>
             </fieldset>
-          </section>
-
-          <section class="tab-page" data-page="watcher">
-            <p class="console-info-box">Watcherは外部の変化を監視し、検出時に <code id="watcher-wake-api-url"></code>
-              へwakeを送信して即時に判断を開始します。定期思考の有効状態と実行間隔は適用されません。</p>
-            <div class="selector-row">
-              <select id="watcher-select"></select>
-            </div>
-            <fieldset id="camera-watcher-settings" class="settings-group capability-group">
-              <legend>カメラモーションWatcher</legend>
-              <div class="settings-list">
-                <label class="checkbox-field">変化検出による即時wakeを有効にする
-                  <input id="watcher-enabled" type="checkbox">
-                </label>
-                <div class="setting-row">
-                  <label for="watcher-display-name">カメラ:</label>
-                  <input id="watcher-display-name" class="field-width-medium" disabled>
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-vision-source-id">視覚ソースID:</label>
-                  <input id="watcher-vision-source-id" class="field-width-long" disabled>
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-id">Watcher ID:</label>
-                  <input id="watcher-id" class="field-width-long" disabled>
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-kind">種別:</label>
-                  <input id="watcher-kind" class="field-width-medium" disabled>
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-poll-interval">監視頻度（秒）:</label>
-                  <input class="field-width-short" id="watcher-poll-interval" type="number" min="0.2" step="0.1">
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-min-wake-interval">最小wake間隔（秒）:</label>
-                  <input class="field-width-short" id="watcher-min-wake-interval" type="number" min="1" step="1">
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-motion-threshold">差分比閾値（0～1）:</label>
-                  <input class="field-width-short" id="watcher-motion-threshold" type="number" min="0.001" max="1"
-                    step="0.001">
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-pixel-threshold">画素差分閾値（1～255）:</label>
-                  <input class="field-width-short" id="watcher-pixel-threshold" type="number" min="1" max="255"
-                    step="1">
-                </div>
-                <div class="setting-row">
-                  <label for="watcher-resize-width">縮小幅:</label>
-                  <input class="field-width-short" id="watcher-resize-width" type="number" min="64" max="1920" step="1">
-                </div>
-              </div>
-            </fieldset>
-            <hr class="settings-separator watcher-section-separator">
-            <p id="sensor-watcher-missing" class="field-hint" hidden>センサーが登録されていません。</p>
-            <fieldset id="sensor-watcher-settings" class="settings-group">
-              <legend>センサー共通の取得設定</legend>
-              <div class="settings-list">
-                <label class="checkbox-field">センサーを使用する
-                  <input id="sensor-source-enabled" type="checkbox">
-                </label>
-                <div class="setting-row">
-                  <label for="sensor-watcher-poll-interval">取得間隔（秒）:</label>
-                  <input id="sensor-watcher-poll-interval" class="field-width-short" type="number" min="0.1" step="any">
-                </div>
-              </div>
-            </fieldset>
-            <div id="sensor-watcher-channels"></div>
           </section>
 
           <section class="tab-page" data-page="api">
