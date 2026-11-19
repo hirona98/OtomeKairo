@@ -176,6 +176,18 @@ Invoke-RestMethod -Method Post `
   -ContentType "application/json; charset=utf-8" `
   -Body '{"message":"修正が終了したと伝えてほしい。","client_context":{"source":"Codex"}}'
 
+Bash から通知する場合
+--------------------
+
+リポジトリのルートからスクリプトをホームディレクトリへ配置する。
+
+install -m 0755 scripts/CocoroNotify.sh "$HOME/CocoroNotify.sh"
+
+~/.config/otomekairo/notify.conf に OTOMEKAIRO_TOKEN を設定する。接続先は OTOMEKAIRO_URL で指定できる。
+第1引数に送信元、第2引数に連絡本文を渡すと、スクリプトがユーザーへの取り次ぎを依頼する。
+
+~/CocoroNotify.sh Codex '修正が完了しました。'
+
 対象人物が決まっているとき
 --------------------------
 
