@@ -49,7 +49,15 @@ class Api:
                                         timeout=self.config.request_timeout_seconds if timeout_seconds is None else timeout_seconds) as response:
                 envelope = json.load(response)
         except urllib.error.HTTPError as exc:
-            raise ApiError(f"{method} {path}: HTTP {exc.code}", retryable=exc.code >= 500) from exc
+            message = f"{method} {path}: HTTP {exc.code}"
+            retryable = exc.code >= 500
+            if exc.code == 409 and path == "/api/observations/sensors":
+                try:
+                    error_code = json.load(exc)["error"]["code"]
+                except (KeyError, TypeError, ValueError, OSError) as parse_error:
+                    raise ApiError(message, retryable=False) from parse_error
+                retryable = error_code in ("sensor_source_disabled", "sensor_channel_disabled", "sensor_source_changed")
+            raise ApiError(message, retryable=retryable) from exc
         except (urllib.error.URLError, OSError) as exc:
             raise ApiError("server connection failed", retryable=True) from exc
         except ValueError as exc:
@@ -123,17 +131,19 @@ def failed_samples(code: str) -> list[dict[str, Any]]:
 
 
 def poll_once(config: Config, api: Api, tracker: ChangeTracker, runtime: RuntimeConfig, *, reader=read_device) -> dict[str, Any] | None:
-    if not runtime.enabled:
+    enabled_channels = runtime.change_detection.channels
+    if not runtime.enabled or not enabled_channels:
         tracker.reset()
         return None
     try:
         samples = reader(config)
     except OSError as exc:
-        logging.warning("Pico unavailable (%s); reporting all channels failed", type(exc).__name__)
+        logging.warning("Pico unavailable (%s); reporting enabled channels failed", type(exc).__name__)
         samples = failed_samples("source_unavailable")
     except ProtocolError:
-        logging.warning("Pico protocol error; reporting all channels failed")
+        logging.warning("Pico protocol error; reporting enabled channels failed")
         samples = failed_samples("acquisition_failed")
+    samples = [sample for sample in samples if sample["channel_id"] in enabled_channels]
     tracker.annotate(samples, now=time.monotonic())
     observed_at = datetime.now().astimezone().isoformat(timespec="microseconds")
     payload = {"client_id": config.client_id, "sensor_source_id": config.sensor_source_id,

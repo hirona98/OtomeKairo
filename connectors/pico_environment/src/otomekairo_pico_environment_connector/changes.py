@@ -21,9 +21,10 @@ class ChangeTracker:
         self.history.clear()
 
     def configure(self, config: ChangeDetection) -> set[str]:
-        changed = {channel for channel, threshold in config.channels.items()
-                   if self.config.poll_interval_seconds != config.poll_interval_seconds
-                   or self.config.channels.get(channel) != threshold}
+        changed = self.config.channels.keys() - config.channels.keys()
+        changed.update(channel for channel, threshold in config.channels.items()
+                       if self.config.poll_interval_seconds != config.poll_interval_seconds
+                       or self.config.channels.get(channel) != threshold)
         for channel in changed:
             self.history.pop(channel, None)
         self.config = config

@@ -54,7 +54,7 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0005", ATTRS{seria
 
 ## OtomeKairoの登録と起動
 
-新規設定DBはPico sourceと監視設定を既定で持つため、監視設定の手動作成は不要である。既定定義と数値は[観測入力API](../../docs/design/api/観測入力.md#環境センサーWatcher設定)を正とする。測定を始めるときはWeb UIの「接続」→「センサ」で「センサーを使用する」をONにする。設置場所や取得・分類の条件を変える場合は保存済み設定を編集する。
+新規設定DBはPico sourceと監視設定を既定で持つため、監視設定の手動作成は不要である。既定定義と数値は[観測入力API](../../docs/design/api/観測入力.md#環境センサーWatcher設定)を正とする。測定を始めるときはWeb UIの「接続」→「センサ」で「センサー全体を使用する」と、使う項目の「測定値を使用する」をONにする。設置場所や取得・分類の条件を変える場合は保存済み設定を編集する。
 
 ```bash
 ./scripts/ensure_editable_install.sh connectors/pico_environment/.venv connectors/pico_environment otomekairo_pico_environment_connector
@@ -70,8 +70,8 @@ connectors/pico_environment/.venv/bin/python -m otomekairo_pico_environment_conn
 connectors/pico_environment/.venv/bin/python -m otomekairo_pico_environment_connector --config connectors/pico_environment/config.local.json
 ```
 
-`--once`は1回分の報告を表示し、失敗channelがあれば終了コード2を返す。監視設定は本体の保存済み設定を使用する。[watcher.example.json](watcher.example.json)は定義の参照例である。通常起動は設定された取得間隔で測定する。sourceを無効にすると取得を休止し、有効化すると再開する。未登録・producerやchannelの不一致・設定不正は明示失敗とする。
-USB切断や不正な応答は全channelの失敗を報告する。機器単位の測定失敗は該当channelだけを失敗にし、同じ機器を次の周期で再試行する。HTTPの接続失敗・5xxは同じserverを再試行し、4xxは終了する。
+`--once`は1回分の報告を表示し、失敗channelがあれば終了コード2を返す。監視設定は本体の保存済み設定を使用する。[watcher.example.json](watcher.example.json)は定義の参照例である。通常起動は設定された取得間隔でPicoから一括取得し、有効なchannelだけを分類・報告する。sourceが無効、または有効なchannelが0件の間は取得を休止する。未登録・producerやchannelの不一致・設定不正は明示失敗とする。
+USB切断や不正な応答は有効な全channelの失敗を報告する。機器単位の測定失敗は該当channelだけを失敗にし、同じ機器を次の周期で再試行する。HTTPの接続失敗・5xxは同じserverを再試行する。観測報告が設定変更で拒否された場合は次の周期に設定を再取得し、新しい測定から再開する。ほかの4xxは終了する。
 
 `scripts/prepare_service_env.sh`はこのproducer用venvも準備する。`config.local.json`がある場合、`scripts/run_service_all.sh`が既存process群と同じlifecycleで起動する。現在値は`GET /api/inspection/current-state`の`surroundings`で確認できる。観測APIへの報告はruntimeだけを更新する。急変通知は次の条件でAPI起床を呼び出す。
 
@@ -87,13 +87,13 @@ PC側producerは各channelの比較時間に必要な短い測定履歴と、そ
 
 比較できる場合、比較元との差の絶対値が`steady_delta`以下なら`steady`、`rapid_delta`以上なら`rapid_change`、中間は`changing`とする。境界値には浮動小数点の比較許容差（相対・絶対とも`1e-9`）を使う。
 
-全4channelを対象とし、項目ごとに`rapid_change`へ入ったとき、または急変の方向が反転したとき、観測の送信成功後に既存の`POST /api/wake`へ参照付き起床を送る。同じ方向の急変が連続する間は通知を増やさず、`initial / steady / changing`を挟むと次の急変を新しい通知機会にする。
+測定値を使用するchannelを対象とし、項目ごとに`rapid_change`へ入ったとき、または急変の方向が反転したとき、観測の送信成功後に既存の`POST /api/wake`へ参照付き起床を送る。同じ方向の急変が連続する間は通知を増やさず、`initial / steady / changing`を挟むと次の急変を新しい通知機会にする。
 
 通知有効化はchannelごとに判定する。新しい急変episodeは最小wake間隔を設けずに通知する。実行中の起床は最大1件とし、待機する通知には項目ごとに最新の急変根拠を保持する。実行中のHTTP応答待ちが終わり次第、待機中の全項目を1回のwakeにまとめる。新しい測定の取得待ち中も、設定再取得の周期で待機通知を確認する。
 
 wakeのHTTP待機期限は、通知対象の比較時間`comparison_interval_seconds`の1.5倍から自動計算する。複数項目をまとめる場合は最も長い比較時間を使う。利用者が別のタイムアウト値を設定するfieldは持たない。
 
-待機中に値が元に戻っても、急変時の値・時刻・比較情報を保持する。sourceの無効化は全未送信通知を破棄し、channelの通知無効化・比較条件や通知条件の変更は当該項目の未送信通知だけを破棄する。実行中の起床は完了を待つ。
+待機中に値が元に戻っても、急変時の値・時刻・比較情報を保持する。sourceの無効化は全未送信通知と比較履歴を破棄する。channelの使用状態や比較条件の変更は当該項目の比較履歴と未送信通知を破棄し、通知条件の変更は当該項目の未送信通知と急変episodeを初期化する。取得間隔の変更は全項目を初期化する。設定は測定・観測報告の処理の合間に、10秒以下の待機を挟んで再取得する。送信済みの起床はそのまま完了を待つ。
 
 起床のHTTP応答待ちは別threadで行い、通常の測定送信を続ける。起床時だけ測定報告を一時的なJSON参照ファイルへ固定し、その起床が終了すると削除する。`message`や対象人物を指定せず、自律判断の機会と測定根拠を渡す。発話・行動・見送りはOtomeKairoが決める。
 

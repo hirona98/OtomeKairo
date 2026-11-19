@@ -3938,16 +3938,21 @@ function renderSensorSettings() {
     legend.textContent = channel.display_name;
     const list = document.createElement("div");
     list.className = "settings-list";
-    const checkboxLabel = document.createElement("label");
-    checkboxLabel.className = "checkbox-field";
-    checkboxLabel.textContent = "急変によるwakeを有効にする";
-    const enabled = document.createElement("input");
-    enabled.type = "checkbox";
-    enabled.checked = settings.enabled;
-    enabled.dataset.channel = channel.channel_id;
-    enabled.dataset.setting = "enabled";
-    checkboxLabel.append(enabled);
-    list.append(checkboxLabel);
+    for (const [key, title, checked] of [
+      ["measurement_enabled", "測定値を使用する", channel.enabled !== false],
+      ["enabled", "急変によるwakeを有効にする", settings.enabled],
+    ]) {
+      const label = document.createElement("label");
+      label.className = "checkbox-field";
+      label.textContent = title;
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = checked;
+      input.dataset.channel = channel.channel_id;
+      input.dataset.setting = key;
+      label.append(input);
+      list.append(label);
+    }
     for (const [key, title, unit] of [
       ["comparison_interval_seconds", "比較する時間差", "秒前"],
       ["steady_delta", "ほぼ同じとする差", channel.unit],
@@ -3998,8 +4003,12 @@ function syncSensorSettings() {
   source.enabled = boolValue("sensor-source-enabled");
   source.watcher.poll_interval_seconds = requiredNumber("sensor-watcher-poll-interval");
   for (const input of element("sensor-watcher-channels").querySelectorAll("input")) {
-    source.watcher.channels[input.dataset.channel][input.dataset.setting] =
-      input.type === "checkbox" ? input.checked : requiredNumber(input.id);
+    const { channel, setting } = input.dataset;
+    if (setting === "measurement_enabled") {
+      arrayById(source.channels, "channel_id", channel).enabled = input.checked;
+    } else {
+      source.watcher.channels[channel][setting] = input.type === "checkbox" ? input.checked : requiredNumber(input.id);
+    }
   }
 }
 

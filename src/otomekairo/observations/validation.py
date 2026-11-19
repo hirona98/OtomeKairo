@@ -67,12 +67,20 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
             raise ObservationError(code, "Sensor channels must be a non-empty array.")
         channels: set[str] = set()
         for raw_channel in source["channels"]:
-            channel = exact_fields(raw_channel, {"channel_id", "display_name", "kind", "value_type", "unit"}, code)
+            channel_fields = {"channel_id", "display_name", "kind", "value_type", "unit"}
+            if isinstance(raw_channel, dict) and "enabled" in raw_channel:
+                channel_fields.add("enabled")
+            channel = exact_fields(raw_channel, channel_fields, code)
             channel_id = nonempty(channel["channel_id"], code)
             nonempty(channel["display_name"], code)
             if channel_id in channels:
                 raise ObservationError(code, "Channel IDs must be unique within a source.")
             channels.add(channel_id)
+            enabled = channel.get("enabled", True)
+            if type(enabled) is not bool:
+                raise ObservationError(code, "Channel enabled must be a boolean.")
+            if source["enabled"] and enabled:
+                enabled_channels += 1
             if channel["kind"] == "measurement":
                 if channel["value_type"] == "number":
                     nonempty(channel["unit"], code)
@@ -82,8 +90,6 @@ def validate_environment_config(value: Any, *, camera_sources: dict[str, Any]) -
                 raise ObservationError(code, "Event channel contract is invalid.")
         if "watcher" in source:
             validate_sensor_watcher(source["watcher"], source["channels"])
-        if source["enabled"]:
-            enabled_channels += len(channels)
     if enabled_channels > MAX_SENSOR_OBSERVATIONS:
         raise ObservationError(code, "Enabled sensor channels exceed the snapshot limit.")
     for camera in camera_sources.values():

@@ -50,22 +50,28 @@ class EnvironmentRuntime:
         sources = {s["sensor_source_id"]: deepcopy(s) for s in config["sensor_sources"]}
         invalidated: set[tuple[str, str]] = set()
         with self._lock:
-            for key in list(self._samples):
-                source_id, channel_id = key
-                old = self._sources[source_id]
+            for source_id, old in self._sources.items():
+                if not old["enabled"]:
+                    continue
                 new = sources.get(source_id)
                 old_identity = {k: v for k, v in old.items() if k not in {"display_name", "channels", "watcher"}}
                 new_identity = ({k: v for k, v in new.items() if k not in {"display_name", "channels", "watcher"}}
                                 if new is not None else None)
-                old_channel = next(c for c in old["channels"] if c["channel_id"] == channel_id)
-                new_channel = (next((c for c in new["channels"] if c["channel_id"] == channel_id), None)
-                               if new is not None else None)
-                if old_identity != new_identity or new_channel is None or any(
-                    old_channel[k] != new_channel[k] for k in ("kind", "value_type", "unit")
-                ):
-                    del self._samples[key]
-                    self._event_order.pop(key, None)
-                    invalidated.add(key)
+                new_channels = {c["channel_id"]: c for c in new["channels"]} if new is not None else {}
+                # Stored comparison state can exist before the first report after a restart.
+                for old_channel in old["channels"]:
+                    if not old_channel.get("enabled", True):
+                        continue
+                    channel_id = old_channel["channel_id"]
+                    new_channel = new_channels.get(channel_id)
+                    if (old_identity != new_identity or new_channel is None
+                            or not new_channel.get("enabled", True) or any(
+                                old_channel[k] != new_channel[k] for k in ("kind", "value_type", "unit")
+                            )):
+                        key = source_id, channel_id
+                        self._samples.pop(key, None)
+                        self._event_order.pop(key, None)
+                        invalidated.add(key)
             self._sources = sources
             self._config = deepcopy(config)
             self._revision += 1
@@ -97,6 +103,8 @@ class EnvironmentRuntime:
                 raise ObservationError(code, "A channel may appear only once per request.")
             if channel_id not in channels:
                 raise ObservationError("invalid_sensor_channel", "Sensor channel is not registered.")
+            if not channels[channel_id].get("enabled", True):
+                raise ObservationError("sensor_channel_disabled", "Sensor channel is disabled.", 409)
             try:
                 sample_id = str(uuid.UUID(raw["sample_id"]))
             except (ValueError, TypeError, AttributeError) as exc:
@@ -249,6 +257,8 @@ class EnvironmentRuntime:
                 if not source["enabled"]:
                     continue
                 for channel in source["channels"]:
+                    if not channel.get("enabled", True):
+                        continue
                     channel_id = channel["channel_id"]
                     sample = self._samples.get((source_id, channel_id))
                     if sample is not None and sample.observation is not None and sample.observation.is_fresh(current_time):

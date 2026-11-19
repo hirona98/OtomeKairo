@@ -79,6 +79,36 @@ def test_failed_channel_does_not_resurrect_previous_value(definition, identifier
     assert runtime.snapshot("2026-10-28T10:00:32+09:00")[0][0].payload.value == 1
 
 
+def test_disabled_channel_drops_current_value_and_rejects_mixed_report(definition, identifier_store):
+    runtime = EnvironmentRuntime(definition, resolve_ids=identifier_store.resolve_observation_ids)
+    submit(runtime, sample(), sample("presence", False))
+    channel = definition["sensor_sources"][0]["channels"][0]
+    channel["enabled"] = False
+    disabled = validate_environment_config(definition, camera_sources={})
+    assert runtime.configure(disabled) == {("sensor_source:room", "temperature")}
+
+    with pytest.raises(ObservationError) as caught:
+        submit(runtime, sample("presence", True, occurred_at=LATER), sample(occurred_at=LATER))
+    assert (caught.value.status, caught.value.code) == (409, "sensor_channel_disabled")
+    observations, reports = runtime.snapshot(LATER)
+    assert [(o.channel_id, o.payload.value) for o in observations] == [("presence", False)]
+    assert {r.channel_id for r in reports} == {"motion"}
+
+    channel["enabled"] = True
+    runtime.configure(definition)
+    assert {r.channel_id for r in runtime.snapshot(LATER)[1]} == {"motion", "temperature"}
+    submit(runtime, sample(value=7, occurred_at=LATER))
+    assert {o.channel_id: o.payload.value for o in runtime.snapshot(LATER)[0]} == {
+        "temperature": 7, "presence": False,
+    }
+
+
+def test_disabling_channel_before_first_report_still_invalidates_stored_context(definition, identifier_store):
+    runtime = EnvironmentRuntime(definition, resolve_ids=identifier_store.resolve_observation_ids)
+    definition["sensor_sources"][0]["channels"][0]["enabled"] = False
+    assert runtime.configure(definition) == {("sensor_source:room", "temperature")}
+
+
 @pytest.mark.parametrize("value,unit", [(True, "degC"), (float("nan"), "degC"), (float("inf"), "degC"),
                                          (10**1000, "degC"), (1, "%"), (None, "degC")])
 def test_invalid_measurements_are_explicit_failures(definition, value, unit, identifier_store):

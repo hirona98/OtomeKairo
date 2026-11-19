@@ -120,8 +120,11 @@ def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
     expected = {channel: ("measurement", "number", unit) for channel, (_, unit) in CHANNELS.items()}
     actual = {item["channel_id"]: (item["kind"], item["value_type"], item["unit"]) for item in source["channels"]}
     if (source["sensor_source_id"] != config.sensor_source_id or source["producer_client_id"] != config.client_id
-            or actual != expected or type(source["enabled"]) is not bool):
+            or actual != expected or len(source["channels"]) != len(expected) or type(source["enabled"]) is not bool):
         raise ConfigError("registered source, producer or sensor channels do not match the Pico protocol")
+    enabled_channels = {item["channel_id"]: item.get("enabled", True) for item in source["channels"]}
+    if any(type(enabled) is not bool for enabled in enabled_channels.values()):
+        raise ConfigError("channel measurement enabled must be a boolean")
     watcher = _keys(source["watcher"], {"poll_interval_seconds", "channels"}, "watcher")
     poll = _positive(watcher["poll_interval_seconds"], "poll_interval_seconds")
     thresholds = _keys(watcher["channels"], set(CHANNELS), "watcher.channels")
@@ -140,6 +143,7 @@ def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
         rapid = _positive(values["rapid_delta"], "rapid_delta")
         if steady >= rapid:
             raise ConfigError("steady_delta must be less than rapid_delta")
-        channel_thresholds[channel] = ChangeThreshold(steady, rapid, comparison)
-        channel_wakes[channel] = SensorWake(values["enabled"], comparison)
+        if enabled_channels[channel]:
+            channel_thresholds[channel] = ChangeThreshold(steady, rapid, comparison)
+            channel_wakes[channel] = SensorWake(values["enabled"], comparison)
     return RuntimeConfig(source["enabled"], poll, ChangeDetection(poll, channel_thresholds), channel_wakes)

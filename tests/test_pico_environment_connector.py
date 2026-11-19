@@ -4,11 +4,13 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta
 import importlib.util
+import io
 import json
 from pathlib import Path
 import sqlite3
 import sys
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import pytest
 
@@ -18,6 +20,7 @@ sys.path.insert(0, str(CONNECTOR / "src"))
 from otomekairo_pico_environment_connector import app, protocol
 from otomekairo_pico_environment_connector.changes import ChangeTracker
 from otomekairo_pico_environment_connector.config import ConfigError, load_config, parse_runtime_config
+from otomekairo.defaults import build_default_pico_sensor_source
 from otomekairo.observations import EnvironmentRuntime, MediaBundle, ObservationSnapshot
 from otomekairo.observations.context import ObservationContext
 from otomekairo.store.file_store import FileStore
@@ -191,6 +194,56 @@ def test_disabled_source_does_not_read_usb(config, pico_runtime):
             return False
 
     assert app.poll_once(config, Api(), ChangeTracker(pico_runtime.change_detection), replace(pico_runtime, enabled=False), reader=lambda _: pytest.fail("USB was opened")) is None
+
+
+def test_channel_usage_filters_reports_and_resets_only_its_history(config):
+    source = build_default_pico_sensor_source()
+    source["enabled"] = True
+    runtime = parse_runtime_config(source, config)
+    tracker = ChangeTracker(runtime.change_detection)
+
+    class Api:
+        def request(self, method, path, payload):
+            return {"results": payload["samples"]}
+
+    api = Api()
+    app.poll_once(config, api, tracker, runtime, reader=lambda _: readings())
+    assert set(tracker.history) == set(protocol.CHANNELS)
+
+    source["channels"][0]["enabled"] = False
+    disabled = parse_runtime_config(source, config)
+    remaining = set(protocol.CHANNELS) - {"temperature"}
+    assert tracker.configure(disabled.change_detection) == {"temperature"}
+    assert set(tracker.history) == set(disabled.channel_wakes) == remaining
+
+    def disconnected(_):
+        raise OSError("USB disconnected")
+
+    for reader in (lambda _: readings(), disconnected):
+        report = app.poll_once(config, api, tracker, disabled, reader=reader)
+        assert {sample["channel_id"] for sample in report["samples"]} == remaining
+
+    for channel in source["channels"]:
+        channel["enabled"] = False
+    all_disabled = parse_runtime_config(source, config)
+    assert app.poll_once(config, api, tracker, all_disabled, reader=lambda _: pytest.fail("USB was opened")) is None
+
+
+@pytest.mark.parametrize("code,retryable", [
+    ("sensor_source_disabled", True), ("sensor_channel_disabled", True), ("sensor_source_changed", True),
+    ("sensor_source_client_mismatch", False), ("sensor_sample_conflict", False),
+])
+def test_observation_conflict_retries_only_when_configuration_can_have_changed(config, monkeypatch, code, retryable):
+    monkeypatch.setattr(type(config), "read_access_token", lambda _: "fixture")
+
+    def conflict(request, **kwargs):
+        body = io.BytesIO(json.dumps({"ok": False, "error": {"code": code}}).encode())
+        raise HTTPError(request.full_url, 409, "Conflict", {}, body)
+
+    monkeypatch.setattr(app.urllib.request, "urlopen", conflict)
+    with pytest.raises(app.ApiError) as caught:
+        app.Api(config).request("POST", "/api/observations/sensors", {})
+    assert caught.value.retryable is retryable
 
 
 def test_sensor_crc_known_vector_and_corruption():
