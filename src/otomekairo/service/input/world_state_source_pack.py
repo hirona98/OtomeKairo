@@ -4,6 +4,7 @@ from typing import Any
 
 from otomekairo.llm.client import LLMError
 from otomekairo.memory.utils import llm_local_time_text
+from otomekairo.service.common import debug_log, format_debug_log_text
 from otomekairo.service.input.constants import (
     SCHEDULE_SLOT_LIMIT,
     WORLD_STATE_CONTEXT_KEYS_BY_TYPE,
@@ -207,7 +208,12 @@ class ServiceInputWorldStateSourcePackMixin:
                 world_state_trace,
                 visible_foreground_world_state,
             )
-        except (LLMError, KeyError, TypeError, ValueError) as exc:
+        except (LLMError, ValueError) as exc:
+            debug_log(
+                "WorldState",
+                f"world_state failed reason={format_debug_log_text(str(exc), level='WARNING', limit=200)}",
+                level="WARNING",
+            )
             visible_foreground_world_state, foreground_visibility_filter = (
                 self._filter_foreground_world_state_for_capability_result(
                     foreground_world_state=previous_foreground_world_state,

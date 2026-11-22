@@ -689,17 +689,15 @@ class MemoryConsolidator:
         self,
         interpretation: dict[str, Any],
     ) -> dict[str, Any] | None:
-        selection = {
-            "correction_status": interpretation.get("correction_status"),
-            "selected_targets": interpretation.get("selected_targets"),
-        }
-        try:
-            from otomekairo.llm.contracts import validate_memory_correction_reconciliation_contract
-
-            validate_memory_correction_reconciliation_contract(selection)
-        except Exception:  # noqa: BLE001
+        correction_status = interpretation.get("correction_status")
+        selected_targets = interpretation.get("selected_targets")
+        if correction_status is None and selected_targets is None:
             return None
-        return selection
+        # 契約検証の失敗理由は correction.run() でそのまま failure_reason に残す。
+        return {
+            "correction_status": correction_status,
+            "selected_targets": selected_targets,
+        }
 
     def _memory_decision_summary(self, decision: dict[str, Any]) -> dict[str, Any]:
         summary: dict[str, Any] = {

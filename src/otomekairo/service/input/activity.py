@@ -108,7 +108,7 @@ class ServiceInputActivityMixin:
                 }
             )
             return activity_context, trace
-        except (LLMError, KeyError, TypeError, ValueError) as exc:
+        except (LLMError, ValueError) as exc:
             trace.update(
                 {
                     "result_status": "failed",

@@ -60,7 +60,7 @@ class MemorySummaryRefreshTests(unittest.TestCase):
             ]}
             reflection = MemoryConsolidator(store=FileStore(Path(directory)), llm=llm).reflective
             reflection.action_resolver = Mock()
-            reflection.action_resolver.resolve_memory_actions.return_value = []
+            reflection.action_resolver.resolve_memory_actions_entries.return_value = [[]]
             scope = {"scope_type": "entity", "scope_key": "person:test"}
             unit = {**scope, "memory_unit_id": "memory_unit:drink", "memory_type": "preference",
                     "summary_text": "普段はほうじ茶。", "evidence_cycle_ids": ["cycle:correction"]}

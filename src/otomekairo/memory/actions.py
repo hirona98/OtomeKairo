@@ -178,10 +178,33 @@ class MemoryActionResolver:
         allow_summary: bool = False,
         pending_memory_units: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
+        action_groups = self.resolve_memory_actions_entries(
+            memory_set_id=memory_set_id,
+            finished_at=finished_at,
+            entries=[
+                (candidate, event_ids, cycle_ids)
+                for candidate in candidates
+            ],
+            embedding_definition=embedding_definition,
+            allow_summary=allow_summary,
+            pending_memory_units=pending_memory_units,
+        )
+        return [action for group in action_groups for action in group]
+
+    def resolve_memory_actions_entries(
+        self,
+        *,
+        memory_set_id: str,
+        finished_at: str,
+        entries: list[tuple[dict[str, Any], list[str], list[str]]],
+        embedding_definition: dict[str, Any] | None = None,
+        allow_summary: bool = False,
+        pending_memory_units: list[dict[str, Any]] | None = None,
+    ) -> list[list[dict[str, Any]]]:
         # 全候補を保存前の正本へ照合し、必要な意味比較だけをまとめる。
-        prepared: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+        prepared: list[tuple[dict[str, Any], list[dict[str, Any]], list[str], list[str]]] = []
         comparisons: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
-        for candidate in candidates:
+        for candidate, event_ids, cycle_ids in entries:
             normalized = self._canonicalized_candidate_refs(
                 memory_set_id=memory_set_id,
                 candidate=self._normalized_candidate(candidate, finished_at=finished_at),
@@ -195,7 +218,7 @@ class MemoryActionResolver:
                     subject_ref=normalized["subject_ref"], predicate=normalized["predicate"],
                     pending_memory_units=pending_memory_units,
                 ))
-            prepared.append((normalized, matches))
+            prepared.append((normalized, matches, event_ids, cycle_ids))
             comparisons.append((normalized, self._semantic_comparison_matches(
                 candidate=normalized, matches=matches, embedding_definition=embedding_definition,
             )))
@@ -204,9 +227,9 @@ class MemoryActionResolver:
             comparisons=comparisons, embedding_definition=embedding_definition,
             memory_set_id=memory_set_id,
         )
-        actions: list[dict[str, Any]] = []
-        for (candidate, matches), semantic_matches in zip(prepared, annotated, strict=True):
-            actions.extend(self._resolve_prepared_memory_actions(
+        action_groups: list[list[dict[str, Any]]] = []
+        for (candidate, matches, event_ids, cycle_ids), semantic_matches in zip(prepared, annotated, strict=True):
+            action_groups.append(self._resolve_prepared_memory_actions(
                 memory_set_id=memory_set_id, finished_at=finished_at,
                 event_ids=event_ids, cycle_ids=cycle_ids, candidate=candidate,
                 matches=matches,
@@ -214,7 +237,7 @@ class MemoryActionResolver:
                 allow_summary=allow_summary,
                 pending_memory_units=pending_memory_units,
             ))
-        return actions
+        return action_groups
 
     def _resolve_prepared_memory_actions(
         self, *, memory_set_id: str, finished_at: str,

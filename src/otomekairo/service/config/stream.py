@@ -416,7 +416,7 @@ class ServiceConfigStreamMixin:
                 "vision_source_id": source_id,
                 "kind": kind,
                 "source_owner": source_owner,
-                "label": self._clamp(label, limit=80),
+                "label": label,
                 "aliases": aliases[:8],
                 "default_for": default_for[:8],
                 "client_id": client_id,
@@ -568,9 +568,10 @@ class ServiceConfigStreamMixin:
         return normalized_tools
 
     def _normalize_mcp_text(self, value: Any, label: str, *, limit: int) -> str:
+        _ = limit
         if not isinstance(value, str) or not value.strip():
             raise ServiceError(400, "invalid_mcp_servers", f"{label} must be a non-empty string.")
-        return self._clamp(value.strip(), limit=limit)
+        return value.strip()
 
     def _validate_registered_camera_source_hello(
         self,
@@ -737,7 +738,7 @@ class ServiceConfigStreamMixin:
             if text in seen:
                 continue
             seen.add(text)
-            normalized.append(self._clamp(text, limit=80))
+            normalized.append(text)
         return normalized
 
     def _build_capability_availability(
@@ -964,7 +965,7 @@ class ServiceConfigStreamMixin:
             input_schema = tool.get("inputSchema")
             tools.append(
                 {
-                    "name": self._clamp(name.strip(), limit=120),
+                    "name": name.strip(),
                     "description": (
                         description.strip()
                         if isinstance(description, str) and description.strip()
@@ -1005,7 +1006,7 @@ class ServiceConfigStreamMixin:
                 "vision_source_id": normalized_source_id,
                 "kind": normalized_kind,
                 "source_owner": normalized_source_owner,
-                "label": self._clamp(label.strip(), limit=80),
+                "label": label.strip(),
                 "aliases": [
                     value
                     for value in source.get("aliases", [])
@@ -1171,14 +1172,14 @@ class ServiceConfigStreamMixin:
                 "version": manifest["version"],
                 "available": availability["available"],
                 "kind": manifest["kind"],
-                "what_it_does": self._clamp(str(manifest.get("decision_description") or "").strip(), limit=80),
+                "what_it_does": str(manifest.get("decision_description") or "").strip(),
                 "when_to_use": [
-                    self._clamp(str(entry).strip(), limit=80)
+                    entry.strip()
                     for entry in manifest.get("when_to_use", [])
                     if isinstance(entry, str) and entry.strip()
                 ][:3],
                 "do_not_use_when": [
-                    self._clamp(str(entry).strip(), limit=80)
+                    entry.strip()
                     for entry in manifest.get("do_not_use_when", [])
                     if isinstance(entry, str) and entry.strip()
                 ][:3],
@@ -1219,7 +1220,7 @@ class ServiceConfigStreamMixin:
             ):
                 parts.append(f"{field_name}={property_schema['enum'][0]}")
             elif isinstance(description, str) and description.strip():
-                parts.append(f"{field_name}({self._clamp(description.strip(), limit=80)})")
+                parts.append(f"{field_name}({description.strip()})")
             else:
                 parts.append(field_name)
         if not parts:

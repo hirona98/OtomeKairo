@@ -88,9 +88,6 @@ PRE_SEND_CHECK_WITHHELD_NOTICE = (
 
 
 class ServiceInputPipelineMixin:
-    def _mark_periodic_thought_topics_attended(self, **_kwargs) -> list[str]:
-        return []
-
     def _build_agent_skill_orientation_context(
         self,
         *,

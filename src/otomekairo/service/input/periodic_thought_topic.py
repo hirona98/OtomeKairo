@@ -17,7 +17,7 @@ class ServiceInputPeriodicThoughtTopicMixin:
             if not isinstance(stored, dict):
                 stored = {}
                 self._wake_runtime_state["periodic_thought_topic_last_attended_at"] = stored
-            return stored
+            return dict(stored)
 
     def _active_periodic_thought_topic_ids(self, *, state: dict[str, Any]) -> set[str]:
         memory_set_id = state.get("selected_memory_set_id")
@@ -45,6 +45,11 @@ class ServiceInputPeriodicThoughtTopicMixin:
         current_time: str,
     ) -> list[dict[str, Any]]:
         attended = self._periodic_thought_topic_last_attended_map()
+        due_topic_ids = {
+            due.get("topic_id")
+            for due in self._due_periodic_thought_topics(state=state, current_time=current_time)
+            if isinstance(due, dict) and isinstance(due.get("topic_id"), str)
+        }
         snapshot: list[dict[str, Any]] = []
         for topic in state.get("periodic_thought_topics") or []:
             if not isinstance(topic, dict):
@@ -57,10 +62,7 @@ class ServiceInputPeriodicThoughtTopicMixin:
                 {
                     "topic_id": topic_id,
                     "enabled": topic.get("enabled") is True,
-                    "due": any(
-                        due.get("topic_id") == topic_id
-                        for due in self._due_periodic_thought_topics(state=state, current_time=current_time)
-                    ),
+                    "due": topic_id in due_topic_ids,
                     "last_attended_at": last_attended_at if isinstance(last_attended_at, str) else None,
                 }
             )

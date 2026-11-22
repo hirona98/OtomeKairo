@@ -272,6 +272,8 @@ class MemoryReflectionSummaryMixin:
         )
 
         actions: list[dict[str, Any]] = []
+        resolved_scopes: list[dict[str, Any]] = []
+        entries: list[tuple[dict[str, Any], list[str], list[str]]] = []
         for prepared in prepared_scopes:
             summary_text = generated_texts.get(prepared["scope_ref"])
             if summary_text is None:
@@ -283,21 +285,25 @@ class MemoryReflectionSummaryMixin:
                 evidence_pack=prepared["evidence_pack"],
             )
             evidence_event_ids = summary_event_ids(prepared["evidence_pack"])
-            summary_actions = self.action_resolver.resolve_memory_actions(
+            cycle_ids = self._reflective_cycle_ids(scope_episodes=prepared["scope_episodes"], limit=12)
+            resolved_scopes.append(prepared)
+            entries.append((candidate, evidence_event_ids, cycle_ids))
+
+        if entries:
+            action_groups = self.action_resolver.resolve_memory_actions_entries(
                 memory_set_id=memory_set_id,
                 finished_at=finished_at,
-                event_ids=evidence_event_ids,
-                cycle_ids=self._reflective_cycle_ids(scope_episodes=prepared["scope_episodes"], limit=12),
-                candidate=candidate,
+                entries=entries,
                 embedding_definition=embedding_definition,
                 allow_summary=True,
             )
-            self._attach_reflective_summary_related_units(
-                actions=summary_actions,
-                scope_units=prepared["scope_units"],
-            )
-            actions.extend(summary_actions)
-            summary_generation["succeeded_scope_count"] += 1
+            for prepared, summary_actions in zip(resolved_scopes, action_groups, strict=True):
+                self._attach_reflective_summary_related_units(
+                    actions=summary_actions,
+                    scope_units=prepared["scope_units"],
+                )
+                actions.extend(summary_actions)
+                summary_generation["succeeded_scope_count"] += 1
 
         return actions, summary_generation
 

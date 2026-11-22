@@ -539,17 +539,11 @@ class LLMClient:
                 payload=payload,
                 capability_result_context=context.capability_result_context,
             )
-        try:
-            self._validate_decision_vision_capture_fresh_world_state_reuse(
-                payload=payload,
-                capability_decision_view=context.capability_decision_view,
-                capability_result_context=context.capability_result_context,
-            )
-        except LLMError as exc:
-            if context.trigger_kind != "user_message" and payload.get("kind") == "capability_request":
-                self._coerce_decision_to_noop_for_fresh_visual_context_reuse(payload, exc)
-                return
-            raise
+        self._validate_decision_vision_capture_fresh_world_state_reuse(
+            payload=payload,
+            capability_decision_view=context.capability_decision_view,
+            capability_result_context=context.capability_result_context,
+        )
 
     def _validate_decision_foreground_selection_refs(
         self,
@@ -677,44 +671,6 @@ class LLMClient:
         except Exception as exc:
             debug_log("LLM", f"{operation} failed error={type(exc).__name__}: {self._debug_error(exc, level='ERROR')}", level="ERROR")
             raise
-
-    def _coerce_decision_to_noop_for_fresh_visual_context_reuse(
-        self,
-        payload: dict[str, Any],
-        exc: LLMError,
-    ) -> None:
-        reason_summary = str(exc).replace("\n", " ").strip()
-        if len(reason_summary) > 220:
-            reason_summary = reason_summary[:219] + "…"
-        summary = reason_summary or "同じ vision_source_id の新鮮な visual_context を判断根拠に使う。"
-        existing_targets = []
-        current_stances = payload.get("target_stances")
-        if isinstance(current_stances, list):
-            existing_targets = [
-                item.get("target")
-                for item in current_stances
-                if isinstance(item, dict) and item.get("target") in {"outward_speech", "self_activity"}
-            ]
-        payload.update(
-            {
-                "kind": "noop",
-                "reason_code": "fresh_visual_context_reuse_noop",
-                "reason_summary": summary,
-                "requires_confirmation": False,
-                "pending_intent": None,
-                "capability_request": None,
-                "autonomous_run": None,
-                "target_stances": build_decision_target_stances_for_kind(
-                    "noop",
-                    required_targets=existing_targets or ("outward_speech",),
-                    reason_summary=summary,
-                ),
-            }
-        )
-        debug_log(
-            "LLM",
-            "decision coerced_to_noop reason=fresh_visual_context_reuse_non_user_trigger",
-        )
 
     def _validate_decision_vision_capture_fresh_world_state_reuse(
         self,

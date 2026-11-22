@@ -59,6 +59,7 @@ class RecallSelectionMixin:
             )
             if compare_key in seen_conflict_keys:
                 continue
+            seen_conflict_keys.add(compare_key)
 
             matches = self.store.find_memory_units_for_compare(
                 memory_set_id=memory_set_id,
@@ -110,7 +111,6 @@ class RecallSelectionMixin:
                     "summary_text": "同じ対象について異なる理解が併存している。",
                 }
             )
-            seen_conflict_keys.add(compare_key)
             if len(conflicts) >= SECTION_LIMITS["conflicts"]:
                 break
 
