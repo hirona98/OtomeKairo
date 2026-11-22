@@ -7,11 +7,14 @@ import os
 import socket
 import ssl
 import struct
+import time
 from typing import Any, Callable
 from urllib.parse import urlparse
 
 
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+KEEPALIVE_IDLE_SECONDS = 30.0
+KEEPALIVE_PONG_TIMEOUT_SECONDS = 10.0
 
 
 class StreamError(RuntimeError):
@@ -43,6 +46,7 @@ class EventStreamClient:
             self.ssl_context.check_hostname = False
             self.ssl_context.verify_mode = ssl.CERT_NONE
         self._socket: socket.socket | ssl.SSLSocket | None = None
+        self._recv_buffer = bytearray()
 
     def run(self, *, hello_payload: dict[str, Any], on_event: Callable[[dict[str, Any]], None]) -> None:
         self._connect()
@@ -80,8 +84,10 @@ class EventStreamClient:
             pass
         websocket.close()
         self._socket = None
+        self._recv_buffer.clear()
 
     def _connect(self) -> None:
+        self._recv_buffer.clear()
         raw_socket = socket.create_connection((self.host, self.port), timeout=self.socket_timeout_seconds)
         if self.scheme == "https":
             websocket: socket.socket | ssl.SSLSocket = self.ssl_context.wrap_socket(raw_socket, server_hostname=self.host)
@@ -123,7 +129,10 @@ class EventStreamClient:
             if not chunk:
                 raise StreamError("event stream handshake closed before headers completed.")
             chunks.extend(chunk)
-        header_text = bytes(chunks).split(b"\r\n\r\n", 1)[0].decode("ascii")
+        header_bytes, remainder = bytes(chunks).split(b"\r\n\r\n", 1)
+        if remainder:
+            self._recv_buffer.extend(remainder)
+        header_text = header_bytes.decode("ascii")
         lines = header_text.split("\r\n")
         status_line = lines[0]
         try:
@@ -159,7 +168,7 @@ class EventStreamClient:
         websocket.sendall(bytes(header) + masked_payload)
 
     def _read_frame(self) -> tuple[int, bytes]:
-        header = self._read_exact(2)
+        header = self._read_exact(2, allow_keepalive=True)
         first_byte = header[0]
         second_byte = header[1]
         fin = (first_byte & 0x80) != 0
@@ -176,13 +185,33 @@ class EventStreamClient:
             payload_length = struct.unpack("!Q", self._read_exact(8))[0]
         return opcode, self._read_exact(payload_length)
 
-    def _read_exact(self, size: int) -> bytes:
+    def _read_exact(self, size: int, *, allow_keepalive: bool = False) -> bytes:
+        if size == 0:
+            return b""
         websocket = self._require_socket()
         chunks = bytearray()
+        if self._recv_buffer:
+            take = min(size, len(self._recv_buffer))
+            chunks.extend(self._recv_buffer[:take])
+            del self._recv_buffer[:take]
+        started_at = time.monotonic()
+        ping_sent_at: float | None = None
         while len(chunks) < size:
             try:
                 chunk = websocket.recv(size - len(chunks))
-            except socket.timeout:
+            except socket.timeout as exc:
+                now = time.monotonic()
+                if allow_keepalive and not chunks:
+                    if ping_sent_at is None:
+                        if now - started_at >= KEEPALIVE_IDLE_SECONDS:
+                            self._send_frame(opcode=0x9, payload=b"")
+                            ping_sent_at = now
+                        continue
+                    if now - ping_sent_at >= KEEPALIVE_PONG_TIMEOUT_SECONDS:
+                        raise StreamError("event stream keepalive timed out.") from exc
+                    continue
+                if now - started_at >= self.socket_timeout_seconds:
+                    raise StreamError("event stream frame read timed out.") from exc
                 continue
             if not chunk:
                 raise StreamError("event stream socket closed unexpectedly.")

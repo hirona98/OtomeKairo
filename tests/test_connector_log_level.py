@@ -1,6 +1,13 @@
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
+
+_WATCHER_SRC = Path(__file__).resolve().parents[1] / "watchers" / "tapo_c220" / "src"
+if str(_WATCHER_SRC) not in sys.path:
+    sys.path.insert(0, str(_WATCHER_SRC))
 
 from otomekairo_tapo_c220_watcher import log as watcher_log
 

@@ -84,7 +84,9 @@ class JsonApiClient:
                 raise HttpError(f"{method} {path} failed: HTTP {status_code} {error.get('code')}: {error.get('message')}")
             raise HttpError(f"{method} {path} failed: HTTP {status_code}")
         data = envelope.get("data")
-        return data if isinstance(data, dict) else {}
+        if not isinstance(data, dict):
+            raise HttpError(f"{method} {path} returned invalid data payload.")
+        return data
 
 
 def _json_or_text(raw_body: str) -> Any:

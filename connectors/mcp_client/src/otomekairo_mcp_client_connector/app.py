@@ -67,7 +67,7 @@ class McpClientConnector:
                     trace=self._trace,
                 )
                 stream.run(hello_payload=self.hello_payload(), on_event=self._handle_event)
-            except (StreamError, OSError, HttpError, RuntimeError) as exc:
+            except (StreamError, OSError, HttpError, RuntimeError, json.JSONDecodeError) as exc:
                 emit_log("mcp-client-connector", f"stream error: {exc}", level="WARNING")
                 time.sleep(self.config.server.reconnect_delay_seconds)
 

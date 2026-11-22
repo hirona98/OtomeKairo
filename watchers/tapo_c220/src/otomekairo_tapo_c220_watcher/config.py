@@ -147,7 +147,7 @@ def _candidate_config_db_paths(
     data_dir = _env_value(environ, "OTOMEKAIRO_DATA_DIR", "")
     if data_dir:
         candidates.append(Path(data_dir).expanduser() / "config.db")
-    candidates.append(Path(__file__).resolve().parents[5] / "var" / "otomekairo" / "config.db")
+    candidates.append(Path(__file__).resolve().parents[4] / "var" / "otomekairo" / "config.db")
     cwd = Path.cwd()
     candidates.append(cwd / "var" / "otomekairo" / "config.db")
     result: list[Path] = []

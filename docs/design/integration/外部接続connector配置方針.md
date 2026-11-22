@@ -111,7 +111,7 @@ microphone connector は加えて VAD、STT、音声起動ワード判定、話�
 
 - connector のローカル設定は server URL、TLS 検証、再接続間隔、`client_id`、token 明示上書きなど接続項目に限定する
 - microphone device、物理入力の有効状態、応答先 client は本体の `microphone_settings` に置く
-- watcher はローカル設定ファイルを持たず、`config.db` から `console_access_token` と有効な `watcher_id` を読む。server URL 等は環境変数で扱う
+- watcher はローカル設定ファイルを持たず、`config.db` から `console_access_token` と登録済みの `watcher_id` を読む。server URL 等は環境変数で扱う
 - camera connector の host / camera account は本体の `camera_source` で扱う
 - watcher の host / camera account / 監視閾値 / snapshot 保存先は本体の `camera_source.watcher` と runtime config で扱う
 - MCP client connector の stdio 用 command / args / cwd / env と Streamable HTTP 用 url / headers は本体の `mcp_server` で扱う

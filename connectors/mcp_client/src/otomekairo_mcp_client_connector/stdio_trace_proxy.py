@@ -84,10 +84,10 @@ def _forward_stderr(source: BinaryIO, trace) -> None:
         chunk = source.readline()
         if not chunk:
             return
-        text = _decode_line(chunk)
+        raw_text = chunk.decode("utf-8", errors="replace")
         if trace is not None:
-            trace.write(boundary="mcp_stdio", direction="mcp_stderr", kind="stderr", payload=text)
-        sys.stderr.write(text)
+            trace.write(boundary="mcp_stdio", direction="mcp_stderr", kind="stderr", payload=_decode_line(chunk))
+        sys.stderr.write(raw_text)
         sys.stderr.flush()
 
 

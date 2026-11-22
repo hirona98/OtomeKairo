@@ -28,16 +28,12 @@ json_escape() {
 }
 
 # ヘルプ以外は出力せず、成否は終了コードで返す。
-if [[ $# == 1 && ( "$1" == --help || "$1" == -h ) ]]; then
-  usage
-  exit 0
-fi
-exec >/dev/null 2>&1
+exec 3>&1 >/dev/null 2>&1
 
 config_file="${HOME}/.config/otomekairo/notify.conf"
 while (($#)); do
   case "$1" in
-    --help|-h) usage; exit 0 ;;
+    --help|-h) usage >&3; exit 0 ;;
     --config)
       (($# >= 2)) || fail '--config に設定ファイルを指定してください。'
       config_file="$2"

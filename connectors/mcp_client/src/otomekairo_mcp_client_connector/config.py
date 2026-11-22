@@ -239,14 +239,17 @@ def _candidate_config_db_paths(*, server: dict[str, Any], environ: Mapping[str, 
     env_data_dir = environ.get("OTOMEKAIRO_DATA_DIR")
     if env_data_dir:
         paths.append(Path(env_data_dir).expanduser() / "config.db")
-    if config_path is not None:
-        paths.append(config_path.resolve().parents[2] / ".local" / "config.db")
+    repo_root = Path(__file__).resolve().parents[4]
+    paths.append(repo_root / "var" / "otomekairo" / "config.db")
+    paths.append(Path.cwd() / "var" / "otomekairo" / "config.db")
     return paths
 
 
 def _read_config_db_access_token(db_path: Path) -> str:
+    if not db_path.is_file():
+        return ""
     try:
-        with sqlite3.connect(db_path) as conn:
+        with sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True) as conn:
             row = conn.execute(
                 """
                 SELECT console_access_token

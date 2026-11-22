@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from otomekairo_tapo_c220_watcher.config import ConfigError, resolve_watcher_id
+_WATCHER_SRC = Path(__file__).resolve().parents[1] / "watchers" / "tapo_c220" / "src"
+if str(_WATCHER_SRC) not in sys.path:
+    sys.path.insert(0, str(_WATCHER_SRC))
+
+from otomekairo_tapo_c220_watcher.config import ConfigError, _candidate_config_db_paths, resolve_watcher_id
 
 
 class TapoC220WatcherConfigTests(unittest.TestCase):
@@ -72,6 +77,11 @@ class TapoC220WatcherConfigTests(unittest.TestCase):
                 }
             )
         self.assertEqual(resolved, "watcher:B")
+
+    def test_candidate_config_db_paths_points_to_repo_var_directory(self) -> None:
+        repo_root = Path(__file__).resolve().parents[1]
+        candidates = _candidate_config_db_paths(environ={})
+        self.assertIn((repo_root / "var" / "otomekairo" / "config.db").resolve(), candidates)
 
     def _write_config_db(self, data_dir: Path, camera_sources: list[dict]) -> None:
         with sqlite3.connect(data_dir / "config.db") as conn:

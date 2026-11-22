@@ -67,7 +67,7 @@ https://<このPCのIPアドレス>:55601/ui/
 ## daemon 実行
 
 専用 PC で常時起動する場合は、repository を `/opt/OtomeKairo` に置き、単一の systemd service として起動する。
-この構成では OtomeKairo server、Tapo C220 connector、Tapo C220 watcher、MCP client connector を 1 つの service lifecycle でまとめて扱う。
+この構成では OtomeKairo server、microphone connector、Tapo C220 connector、Tapo C220 watcher、MCP client connector を 1 つの service lifecycle でまとめて扱う。
 USB接続のPico環境センサーも利用できる。初回の書き込みと登録・常駐手順は [Pico環境センサー](connectors/pico_environment/README.md) を参照する。
 daemon 用の初回セットアップでは `./scripts/setup_venv.sh` を別途実行しない。
 `./scripts/prepare_service_env.sh` が server 用 `./scripts/setup_venv.sh` を内部で実行し、そのうえで connector 用 `.venv`、watcher 用 `.venv`、`var/otomekairo/`、TLS 証明書まで準備する。
@@ -114,9 +114,9 @@ git pull
 sudo systemctl restart otomekairo
 ```
 
-Tapo C220 connector、Tapo C220 watcher、MCP client connector は起動時に OtomeKairo server から runtime config を取得する。
+microphone connector、Tapo C220 connector、Tapo C220 watcher、MCP client connector は起動時に OtomeKairo server から runtime config を取得する。
 camera source または MCP server が未登録の場合、該当 process は起動しない。
-Tapo C220 watcher は `camera_source.watcher.enabled=true` のときだけ起動する。
+Tapo C220 watcher は `camera_source.watcher` が登録されている場合に起動し、`enabled=false` の間は idle 常駐する。
 connector と watcher を有効にする前に、ブラウザ UI、CocoroConsole、設定 API のいずれかで camera source と MCP server を登録する。
 初回登録がまだの場合は、daemon 有効化前に `./scripts/run_dev_server.sh` で server だけを起動して設定する。
 
