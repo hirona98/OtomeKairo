@@ -104,6 +104,7 @@ class _PipelineService(ServiceInputDecisionComparisonMixin, ServiceInputPipeline
                 "world_state_trace": None,
             }
         )
+        self._mark_periodic_thought_topics_attended = Mock(return_value=[])
 
 
 class _TraceService(ServiceInputTraceBuildMixin):

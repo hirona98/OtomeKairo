@@ -221,15 +221,31 @@ class LlmCallReductionTests(unittest.TestCase):
             }
         )
         consolidator = MemoryConsolidator.__new__(MemoryConsolidator)
-        self.assertIsNone(
-            consolidator._memory_interpretation_correction_selection(
-                {
-                    **base,
-                    "correction_status": "selected",
-                    "selected_targets": [],
-                }
-            )
+        invalid_selection = consolidator._memory_interpretation_correction_selection(
+            {
+                **base,
+                "correction_status": "selected",
+                "selected_targets": [],
+            }
         )
+        self.assertEqual(
+            invalid_selection,
+            {"correction_status": "selected", "selected_targets": []},
+        )
+        from otomekairo.memory.correction import MemoryCorrectionReconciler
+
+        actions, trace = MemoryCorrectionReconciler(store=Mock(), action_resolver=Mock()).run(
+            context={
+                "targets": [{"memory_unit_id": "memory_unit:1"}],
+                "selection": invalid_selection,
+                "event_ids": [],
+                "cycle_ids": [],
+            },
+            finished_at="2026-10-04T09:00:00+09:00",
+        )
+        self.assertEqual(actions, [])
+        self.assertEqual(trace["result_status"], "failed")
+        self.assertIn("selected_targets", trace["failure_reason"])
         self.assertEqual(
             consolidator._memory_interpretation_correction_selection(
                 {
