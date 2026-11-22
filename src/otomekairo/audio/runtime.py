@@ -248,13 +248,16 @@ class AudioRuntime:
         with self._lock:
             connection = self._connections.get(session_id)
         if connection is not None:
-            connection.websocket.send_json(
-                {
-                    "type": "audio_error",
-                    "code": code,
-                    "message": message,
-                }
-            )
+            try:
+                connection.websocket.send_json(
+                    {
+                        "type": "audio_error",
+                        "code": code,
+                        "message": message,
+                    }
+                )
+            except OSError:
+                pass
 
     def reload_settings(self) -> None:
         new_settings = self._read_audio_settings()
@@ -611,14 +614,17 @@ class AudioRuntime:
         ).isoformat()
 
     def snapshot(self) -> dict[str, Any]:
+        # 設定DBの読み取りを1回にまとめ、AudioRuntime._lock の外で行う。
+        state = self._service.store.read_state()
+        audio_output_settings = state["audio_output_settings"]
+        selected_avatar = state["avatars"][state["selected_avatar_id"]]
+        tts_enabled = bool(selected_avatar["tts"]["enabled"])
+        output_client_kind = {
+            "otomekairo": "otomekairo_audio",
+            "cocoro_console": "cocoro_console",
+            "browser": "browser",
+        }[audio_output_settings["destination"]]
         with self._lock:
-            state = self._service.store.read_state()
-            audio_output_settings = state["audio_output_settings"]
-            output_client_kind = {
-                "otomekairo": "otomekairo_audio",
-                "cocoro_console": "cocoro_console",
-                "browser": "browser",
-            }[audio_output_settings["destination"]]
             active = self._active_connection
             activation_required = (
                 self._web_input_session is None and bool(self._settings["wake_words"])
@@ -653,7 +659,7 @@ class AudioRuntime:
                 ]["input_source"],
                 "effective_source": self._effective_source_locked(),
                 "stt_enabled": bool(self._settings["stt"]["enabled"]),
-                "tts_enabled": self._tts_enabled_from_store(),
+                "tts_enabled": tts_enabled,
                 "selected_avatar_id": self._settings["selected_avatar_id"],
                 "audio_output_destination": audio_output_settings["destination"],
                 "local_output_device": deepcopy(
@@ -869,7 +875,9 @@ class AudioRuntime:
             self._dbfs = update.dbfs if math.isfinite(update.dbfs) else None
             for utterance in update.utterances:
                 self._enqueue_utterance_locked(connection, utterance)
-            self._publish_metrics_locked()
+            should_publish_metrics = self._should_publish_metrics_locked()
+        if should_publish_metrics:
+            self._publish_state(force=False)
 
     def _handle_heartbeat(
         self,
@@ -1989,12 +1997,12 @@ class AudioRuntime:
         self._worker_thread.start()
         self._watchdog_thread.start()
 
-    def _publish_metrics_locked(self) -> None:
+    def _should_publish_metrics_locked(self) -> bool:
         current = time.monotonic()
         if current - self._last_metric_publish_monotonic < 0.2:
-            return
+            return False
         self._last_metric_publish_monotonic = current
-        self._publish_state(force=False)
+        return True
 
     def _publish_state(self, *, force: bool) -> None:
         snapshot = self.snapshot()

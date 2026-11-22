@@ -4,9 +4,11 @@ import errno
 import os
 import re
 import shutil
+import signal
 import ssl
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from otomekairo.http_server import OtomeKairoHttpServer
@@ -91,6 +93,21 @@ def main() -> None:
     debug_log("Run", "background workers started")
 
     # 起動処理
+    shutdown_started = threading.Event()
+
+    def _request_shutdown(signum: int, _frame) -> None:
+        if shutdown_started.is_set():
+            return
+        shutdown_started.set()
+        signal_name = signal.Signals(signum).name
+        debug_log("Run", f"shutdown requested by signal={signal_name}")
+        threading.Thread(
+            target=server.shutdown,
+            name="otomekairo-signal-shutdown",
+            daemon=True,
+        ).start()
+
+    previous_sigterm = signal.signal(signal.SIGTERM, _request_shutdown)
     debug_log("Run", f"listening https://{host}:{port}")
     try:
         # ループ
@@ -98,11 +115,13 @@ def main() -> None:
     except KeyboardInterrupt:
         debug_log("Run", "shutdown requested by keyboard interrupt")
     finally:
+        signal.signal(signal.SIGTERM, previous_sigterm)
         # 終了処理
         debug_log("Run", "shutdown begin")
         service.close_audio_runtime()
         service.close_tts_runtime()
         service.close_event_streams()
+        service.close_log_streams()
         service.stop_background_thinking_scheduler()
         service.stop_background_autonomous_run_scheduler()
         service.stop_background_visual_daily_worker()

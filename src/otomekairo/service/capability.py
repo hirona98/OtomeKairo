@@ -11,6 +11,7 @@ from otomekairo.capabilities import (
     capability_readiness_input_digest,
     validate_capability_payload,
 )
+from otomekairo.memory.utils import parse_iso
 from otomekairo.service.common import debug_log
 from otomekairo.observations.models import CAPTURE_CLOCK_SKEW_SECONDS
 from otomekairo.service.config.constants import CAPABILITY_UNAVAILABLE_REASONS
@@ -287,9 +288,13 @@ class ServiceCapabilityMixin:
             "response": None,
             "request_record": request_record,
             "wait_for_response": wait_for_response,
+            "pruned_timeout": False,
+            "timeout_transition_summary": None,
         }
         with self._capability_request_lock:
             self._pending_capability_requests[request_record["request_id"]] = pending
+            # 送信直後に結果が返っても busy が残留しないよう、配送前に busy を立てる。
+            self._set_capability_runtime_busy(request_record=request_record)
 
         # client へ capability request を配送する。
         sent = self._event_stream_registry.send_to_client(
@@ -352,7 +357,6 @@ class ServiceCapabilityMixin:
                 f"capability={capability_id} target_client={target_client_id} timeout_ms={timeout_ms}"
             ),
         )
-        self._set_capability_runtime_busy(request_record=request_record)
         if not wait_for_response:
             return {
                 "request_record": request_record,
@@ -373,41 +377,44 @@ class ServiceCapabilityMixin:
         pending["event"].wait(timeout=(timeout_ms / 1000.0) + 1.0)
         with self._capability_request_lock:
             result = pending["response"]
-            self._pending_capability_requests.pop(request_record["request_id"], None)
+            pruned_timeout = bool(pending.get("pruned_timeout"))
+            transition_summary = pending.get("timeout_transition_summary")
+            removed = self._pending_capability_requests.pop(request_record["request_id"], None)
         if not isinstance(result, dict):
-            self._clear_capability_runtime_busy(
-                capability_id=capability_id,
-                request_id=request_record["request_id"],
-                action_id=request_record.get("action_id"),
-            )
-            self._mark_capability_runtime_failure(
-                capability_id=capability_id,
-                current_time=self._now_iso(),
-                failure_summary=self._capability_dispatch_transition_reason_summary(reason_code="request_timeout"),
-                unavailable_reason="request_timeout",
-                vision_source_id=request_record.get("vision_source_id"),
-                unavailable_seconds=int(state_policy.get("unavailable_seconds_on_timeout") or 0),
-            )
-            transition_summary = self._finish_capability_ongoing_action(
-                request_record=request_record,
-                current_time=self._now_iso(),
-                terminal_kind="interrupted",
-                reason_code="request_timeout",
-                terminal_reason=self._capability_dispatch_transition_reason_summary(
-                    reason_code="request_timeout",
-                ),
-                final_step_summary=f"{capability_id} の結果待ちが timeout した。",
-                transition_source="capability_dispatch",
-                detail_summary=self._capability_dispatch_transition_detail_summary(
+            if not pruned_timeout and removed is not None:
+                self._clear_capability_runtime_busy(
                     capability_id=capability_id,
+                    request_id=request_record["request_id"],
+                    action_id=request_record.get("action_id"),
+                )
+                self._mark_capability_runtime_failure(
+                    capability_id=capability_id,
+                    current_time=self._now_iso(),
+                    failure_summary=self._capability_dispatch_transition_reason_summary(reason_code="request_timeout"),
+                    unavailable_reason="request_timeout",
+                    vision_source_id=request_record.get("vision_source_id"),
+                    unavailable_seconds=int(state_policy.get("unavailable_seconds_on_timeout") or 0),
+                )
+                transition_summary = self._finish_capability_ongoing_action(
+                    request_record=request_record,
+                    current_time=self._now_iso(),
+                    terminal_kind="interrupted",
                     reason_code="request_timeout",
-                ),
-            )
-            debug_log(
-                component,
-                f"capability timeout request={request_record['request_id']} capability={capability_id}",
-                level="WARNING",
-            )
+                    terminal_reason=self._capability_dispatch_transition_reason_summary(
+                        reason_code="request_timeout",
+                    ),
+                    final_step_summary=f"{capability_id} の結果待ちが timeout した。",
+                    transition_source="capability_dispatch",
+                    detail_summary=self._capability_dispatch_transition_detail_summary(
+                        capability_id=capability_id,
+                        reason_code="request_timeout",
+                    ),
+                )
+                debug_log(
+                    component,
+                    f"capability timeout request={request_record['request_id']} capability={capability_id}",
+                    level="WARNING",
+                )
             raise CapabilityDispatchError(
                 f"Capability request timed out: {capability_id}",
                 capability_request_summary=self._capability_request_summary(
@@ -1824,7 +1831,8 @@ class ServiceCapabilityMixin:
 
     def _prune_pending_capability_requests(self, *, current_time: str) -> None:
         # 遅延 result を受け続けないよう期限切れ request を破棄する。
-        expired: list[dict[str, Any]] = []
+        expired: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        current_dt = parse_iso(current_time)
         with self._capability_request_lock:
             for request_id, pending in list(self._pending_capability_requests.items()):
                 request_record = pending.get("request_record")
@@ -1832,11 +1840,12 @@ class ServiceCapabilityMixin:
                     self._pending_capability_requests.pop(request_id, None)
                     continue
                 expires_at = request_record.get("expires_at")
-                if isinstance(expires_at, str) and expires_at > current_time:
+                if isinstance(expires_at, str) and parse_iso(expires_at) > current_dt:
                     continue
                 self._pending_capability_requests.pop(request_id, None)
-                expired.append(dict(request_record))
-        for request_record in expired:
+                pending["pruned_timeout"] = True
+                expired.append((pending, dict(request_record)))
+        for pending, request_record in expired:
             capability_id = str(request_record.get("capability_id") or "").strip()
             if capability_id:
                 self._clear_capability_runtime_busy(
@@ -1853,7 +1862,7 @@ class ServiceCapabilityMixin:
                     vision_source_id=request_record.get("vision_source_id"),
                     unavailable_seconds=int(state_policy.get("unavailable_seconds_on_timeout") or 0),
                 )
-            self._finish_capability_ongoing_action(
+            transition_summary = self._finish_capability_ongoing_action(
                 request_record=request_record,
                 current_time=current_time,
                 terminal_kind="interrupted",
@@ -1877,6 +1886,11 @@ class ServiceCapabilityMixin:
                         reason_code="request_timeout",
                     ),
                 )
+            with self._capability_request_lock:
+                pending["timeout_transition_summary"] = transition_summary
+                pending_event = pending.get("event")
+                if pending.get("wait_for_response") and hasattr(pending_event, "set"):
+                    pending_event.set()
 
     def _validate_capability_payload(self, *, payload: Any, schema: Any, label: str) -> None:
         validate_capability_payload(payload=payload, schema=schema, label=label)

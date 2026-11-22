@@ -5,7 +5,8 @@ import threading
 from typing import Any
 
 from otomekairo.llm.contexts import fresh_visual_observations_from_capability_view
-from otomekairo.service.common import debug_log, format_debug_log_text
+from otomekairo.service.common import ServiceError, debug_log, format_debug_log_text
+from otomekairo.service.config.locking import guard_memory_set_work
 
 
 class ServiceMemoryMixin:
@@ -116,6 +117,24 @@ class ServiceMemoryMixin:
             self._run_memory_postprocess_job(job)
 
     def _run_memory_postprocess_job(self, job: dict[str, Any]) -> None:
+        memory_set_id = str(job.get("memory_set_id") or "").strip()
+        try:
+            self._run_memory_postprocess_job_guarded(
+                memory_set_id=memory_set_id,
+                job=job,
+            )
+        except ServiceError as exc:
+            if exc.error_code == "memory_set_not_found":
+                return
+            raise
+
+    @guard_memory_set_work
+    def _run_memory_postprocess_job_guarded(
+        self,
+        *,
+        memory_set_id: str,
+        job: dict[str, Any],
+    ) -> None:
         # 削除済み・実行中・完了済みのjobは開始しない。
         started_job = self.store.claim_memory_postprocess_job(
             cycle_id=job["cycle_id"],

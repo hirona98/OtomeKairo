@@ -129,26 +129,54 @@ for pid in "${TARGETS[@]}"; do
   kill "${pid}" 2>/dev/null || true
 done
 
+filter_target_pids() {
+  local pid
+  local target
+  local remaining_all="$1"
+  local filtered=()
+
+  while IFS= read -r pid; do
+    [[ -z "${pid}" ]] && continue
+    for target in "${TARGETS[@]}"; do
+      if [[ "${pid}" == "${target}" ]]; then
+        filtered+=("${pid}")
+        break
+      fi
+    done
+  done <<<"${remaining_all}"
+
+  if (( ${#filtered[@]} > 0 )); then
+    printf '%s\n' "${filtered[@]}"
+  fi
+}
+
 # 終了待ち
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  remaining="$(collect_listen_pids "${PORT}")"
+  remaining="$(filter_target_pids "$(collect_listen_pids "${PORT}")")"
   [[ -z "${remaining}" ]] && break
   sleep 0.2
 done
 
-remaining="$(collect_listen_pids "${PORT}")"
+remaining="$(filter_target_pids "$(collect_listen_pids "${PORT}")")"
 if [[ -n "${remaining}" ]]; then
-  echo "まだ残っているため SIGKILL します: ${remaining}"
-  for pid in ${remaining}; do
+  echo "まだ残っている対象プロセスを SIGKILL します: ${remaining}"
+  while IFS= read -r pid; do
+    [[ -z "${pid}" ]] && continue
     kill -9 "${pid}" 2>/dev/null || true
-  done
+  done <<<"${remaining}"
   sleep 0.3
 fi
 
-remaining="$(collect_listen_pids "${PORT}")"
+remaining="$(filter_target_pids "$(collect_listen_pids "${PORT}")")"
 if [[ -n "${remaining}" ]]; then
-  echo "ポート ${PORT} を解放できませんでした。残: ${remaining}" >&2
+  echo "対象プロセスを終了できませんでした。残: ${remaining}" >&2
   echo "WSL2 なら Windows 側で wsl --shutdown を試してください。" >&2
+  exit 1
+fi
+
+remaining_other="$(collect_listen_pids "${PORT}")"
+if [[ -n "${remaining_other}" ]]; then
+  echo "otomekairo 以外のプロセスがポート ${PORT} を LISTEN しています（停止するには --force）: ${remaining_other}" >&2
   exit 1
 fi
 

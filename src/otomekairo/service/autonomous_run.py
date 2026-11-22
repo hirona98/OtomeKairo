@@ -140,95 +140,105 @@ class ServiceAutonomousRunMixin:
     def pause_autonomous_run_api(self, token: str | None, run_id: str) -> dict[str, Any]:
         # 認可
         state = self._require_token(token)
-        run = self._require_autonomous_run(run_id)
-        self._require_autonomous_run_memory_set(
-            run=run,
-            memory_set_id=str(state["selected_memory_set_id"]),
-        )
-        current_time = self._now_iso()
-        if run.get("status") not in AUTONOMOUS_RUN_TERMINAL_STATUSES:
-            run = self._paused_autonomous_run(
+        normalized_run_id = self._validate_autonomous_run_id(run_id)
+        with self._autonomous_run_execution_lock(normalized_run_id):
+            run = self._require_autonomous_run(normalized_run_id)
+            self._require_autonomous_run_memory_set(
                 run=run,
-                current_time=current_time,
-                pause_reason="manual_pause",
+                memory_set_id=str(state["selected_memory_set_id"]),
             )
-            self.store.upsert_autonomous_run(autonomous_run=run)
-        return {"autonomous_run": self._autonomous_run_public_summary(run, current_time=current_time)}
+            current_time = self._now_iso()
+            if run.get("status") not in AUTONOMOUS_RUN_TERMINAL_STATUSES:
+                run = self._paused_autonomous_run(
+                    run=run,
+                    current_time=current_time,
+                    pause_reason="manual_pause",
+                )
+                self.store.upsert_autonomous_run(autonomous_run=run)
+            return {"autonomous_run": self._autonomous_run_public_summary(run, current_time=current_time)}
 
     def resume_autonomous_run_api(self, token: str | None, run_id: str) -> dict[str, Any]:
         # 認可
         state = self._require_token(token)
-        run = self._require_autonomous_run(run_id)
-        self._require_autonomous_run_memory_set(
-            run=run,
-            memory_set_id=str(state["selected_memory_set_id"]),
-        )
-        current_time = self._now_iso()
-        if run.get("status") == "paused":
-            cooldown_until = self._autonomous_run_active_cooldown_until(
+        normalized_run_id = self._validate_autonomous_run_id(run_id)
+        with self._autonomous_run_execution_lock(normalized_run_id):
+            run = self._require_autonomous_run(normalized_run_id)
+            self._require_autonomous_run_memory_set(
                 run=run,
-                current_time=current_time,
+                memory_set_id=str(state["selected_memory_set_id"]),
             )
-            resume_status = run.get("resume_status")
-            waiting_request_id = run.get("waiting_request_id")
-            if (
-                resume_status == "waiting_result"
-                and isinstance(waiting_request_id, str)
-                and waiting_request_id.strip()
-            ):
-                next_status = "waiting_result"
-                next_run_at = None
-            elif cooldown_until is not None:
-                next_status = "waiting_timer"
-                next_run_at = cooldown_until
-            elif resume_status == "waiting_timer":
-                next_status = "waiting_timer"
-                next_run_at = run.get("next_run_at")
-            else:
-                next_status = "active"
-                next_run_at = current_time
-            run = {
-                **run,
-                "status": next_status,
-                "pause_reason": None,
-                "resume_status": None,
-                "next_run_at": next_run_at,
-                "cooldown_until": cooldown_until,
-                "updated_at": current_time,
-            }
-            self.store.upsert_autonomous_run(autonomous_run=run)
-        return {"autonomous_run": self._autonomous_run_public_summary(run, current_time=current_time)}
+            current_time = self._now_iso()
+            if run.get("status") == "paused":
+                cooldown_until = self._autonomous_run_active_cooldown_until(
+                    run=run,
+                    current_time=current_time,
+                )
+                resume_status = run.get("resume_status")
+                waiting_request_id = run.get("waiting_request_id")
+                if (
+                    resume_status == "waiting_result"
+                    and isinstance(waiting_request_id, str)
+                    and waiting_request_id.strip()
+                ):
+                    next_status = "waiting_result"
+                    next_run_at = None
+                elif cooldown_until is not None:
+                    next_status = "waiting_timer"
+                    next_run_at = cooldown_until
+                elif resume_status == "waiting_timer":
+                    next_status = "waiting_timer"
+                    next_run_at = run.get("next_run_at")
+                else:
+                    next_status = "active"
+                    next_run_at = current_time
+                run = {
+                    **run,
+                    "status": next_status,
+                    "pause_reason": None,
+                    "resume_status": None,
+                    "next_run_at": next_run_at,
+                    "cooldown_until": cooldown_until,
+                    "updated_at": current_time,
+                }
+                self.store.upsert_autonomous_run(autonomous_run=run)
+            return {"autonomous_run": self._autonomous_run_public_summary(run, current_time=current_time)}
 
     def cancel_autonomous_run_api(self, token: str | None, run_id: str) -> dict[str, Any]:
         # 認可
         state = self._require_token(token)
-        run = self._require_autonomous_run(run_id)
-        self._require_autonomous_run_memory_set(
-            run=run,
-            memory_set_id=str(state["selected_memory_set_id"]),
-        )
-        current_time = self._now_iso()
-        if run.get("status") not in AUTONOMOUS_RUN_TERMINAL_STATUSES:
-            run = self._terminal_autonomous_run(
+        normalized_run_id = self._validate_autonomous_run_id(run_id)
+        with self._autonomous_run_execution_lock(normalized_run_id):
+            run = self._require_autonomous_run(normalized_run_id)
+            self._require_autonomous_run_memory_set(
                 run=run,
-                current_time=current_time,
-                status="cancelled",
-                reason_summary="手動操作により autonomous_run を cancel した。",
+                memory_set_id=str(state["selected_memory_set_id"]),
             )
-            self.store.upsert_autonomous_run(autonomous_run=run)
-            run = self._finalize_autonomous_run_commitments(
-                state=state,
-                run=run,
-                terminal_status="cancelled",
-                current_time=current_time,
-                evidence_events=[],
-            )
-        return {"autonomous_run": self._autonomous_run_public_summary(run, current_time=current_time)}
+            current_time = self._now_iso()
+            if run.get("status") not in AUTONOMOUS_RUN_TERMINAL_STATUSES:
+                run = self._terminal_autonomous_run(
+                    run=run,
+                    current_time=current_time,
+                    status="cancelled",
+                    reason_summary="手動操作により autonomous_run を cancel した。",
+                )
+                self.store.upsert_autonomous_run(autonomous_run=run)
+                run = self._finalize_autonomous_run_commitments(
+                    state=state,
+                    run=run,
+                    terminal_status="cancelled",
+                    current_time=current_time,
+                    evidence_events=[],
+                )
+            return {"autonomous_run": self._autonomous_run_public_summary(run, current_time=current_time)}
 
-    def _require_autonomous_run(self, run_id: str) -> dict[str, Any]:
+    def _validate_autonomous_run_id(self, run_id: str) -> str:
         if not isinstance(run_id, str) or not run_id.strip():
             raise ServiceError(400, "invalid_autonomous_run_id", "run_id must be a non-empty string.")
-        run = self.store.get_autonomous_run(run_id=run_id.strip())
+        return run_id.strip()
+
+    def _require_autonomous_run(self, run_id: str) -> dict[str, Any]:
+        normalized_run_id = self._validate_autonomous_run_id(run_id)
+        run = self.store.get_autonomous_run(run_id=normalized_run_id)
         if not isinstance(run, dict):
             raise ServiceError(404, "autonomous_run_not_found", "The requested autonomous_run does not exist.")
         return run

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import weakref
 from pathlib import Path
 from typing import Any
 
@@ -80,7 +81,9 @@ class OtomeKairoService(
         }
         self._wake_observation_runtime_state: dict[str, dict[str, Any]] = {}
         self._observation_history: dict[tuple, dict[str, Any]] = {}
-        self._autonomous_run_execution_locks: dict[str, threading.RLock] = {}
+        self._autonomous_run_execution_locks: weakref.WeakValueDictionary[str, threading.RLock] = (
+            weakref.WeakValueDictionary()
+        )
         self._background_thinking_stop_event: threading.Event | None = None
         self._background_thinking_thread: threading.Thread | None = None
         self._background_thinking_nudge = threading.Event()
@@ -112,6 +115,9 @@ class OtomeKairoService(
 
     def _append_debug_log_stream_record(self, record: dict[str, Any]) -> None:
         self._log_stream_registry.append_logs([record])
+
+    def close_log_streams(self) -> None:
+        self._log_stream_registry.close_all()
 
     def start_background_thinking_scheduler(self) -> None:
         # 既存

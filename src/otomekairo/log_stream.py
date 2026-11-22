@@ -42,6 +42,14 @@ class LogStreamRegistry:
         with self._lock:
             self._sessions.pop(session_id, None)
 
+    def close_all(self) -> None:
+        # 停止時に購読中のログ WebSocket を明示的に閉じる。
+        with self._lock:
+            websockets = list(self._sessions.values())
+            self._sessions.clear()
+        for websocket in websockets:
+            websocket.close()
+
     def append_logs(self, logs: list[dict[str, Any]]) -> None:
         # 空
         if not logs:
