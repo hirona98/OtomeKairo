@@ -1,5 +1,8 @@
 from concurrent.futures import ThreadPoolExecutor
+import sqlite3
 import threading
+
+import pytest
 
 from otomekairo.store.file_store import SQLiteMemoryStore
 
@@ -101,3 +104,62 @@ def test_same_store_opens_its_next_connection_only_after_the_current_scope_close
         current.result(timeout=2)
         assert not waiting.is_alive()
         assert opened.is_set()
+
+
+def test_read_only_scope_runs_concurrently_during_write_and_rejects_writes(tmp_path):
+    store = SQLiteMemoryStore(tmp_path)
+    with store._memory_db() as conn:
+        conn.execute("CREATE TABLE read_probe(value INTEGER NOT NULL)")
+        conn.execute("INSERT INTO read_probe VALUES (42)")
+
+    writing = threading.Event()
+    release = threading.Event()
+
+    def hold_write():
+        with store._memory_db() as conn:
+            conn.execute("UPDATE read_probe SET value = 99")
+            writing.set()
+            assert release.wait(2)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        writer_future = pool.submit(hold_write)
+        assert writing.wait(2)
+        try:
+            with store._memory_db_read() as conn:
+                assert conn.execute("SELECT value FROM read_probe").fetchone()[0] == 42
+                with pytest.raises(sqlite3.OperationalError):
+                    conn.execute("INSERT INTO read_probe VALUES (1)")
+        finally:
+            release.set()
+        writer_future.result(timeout=2)
+
+
+def test_added_indexes_are_used_by_query_planner(tmp_path):
+    store = SQLiteMemoryStore(tmp_path)
+    with store._memory_db_read() as conn:
+        plans = {
+            "cycle_traces": [
+                row[3]
+                for row in conn.execute(
+                    "EXPLAIN QUERY PLAN DELETE FROM cycle_traces WHERE selected_memory_set_id = ?",
+                    ("memory_set:default",),
+                ).fetchall()
+            ],
+            "internal_identities": [
+                row[3]
+                for row in conn.execute(
+                    "EXPLAIN QUERY PLAN DELETE FROM internal_identities WHERE scope = ?",
+                    ("memory_set:default",),
+                ).fetchall()
+            ],
+            "sensor_events": [
+                row[3]
+                for row in conn.execute(
+                    "EXPLAIN QUERY PLAN SELECT 1 FROM events WHERE memory_set_id = ? AND kind = ? LIMIT 1",
+                    ("memory_set:default", "sensor_observation"),
+                ).fetchall()
+            ],
+        }
+    assert any("idx_cycle_traces_memory_set" in detail for detail in plans["cycle_traces"])
+    assert any("idx_internal_identities_scope" in detail for detail in plans["internal_identities"])
+    assert any("idx_events_memory_set_kind_created_at" in detail for detail in plans["sensor_events"])

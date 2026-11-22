@@ -19,7 +19,7 @@ class StoreVisualMixin:
             if values:
                 clauses.append(f"{column} IN ({','.join('?' for _ in values)})")
                 params.extend(values)
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 "SELECT payload_json FROM memory_units WHERE memory_set_id = ? AND ("
                 + " OR ".join(clauses) + ") ORDER BY memory_unit_id", params).fetchall()
@@ -116,7 +116,7 @@ class StoreVisualMixin:
 
     def get_daily_visual_digest(self, *, memory_set_id: str, local_date: str) -> dict[str, Any] | None:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 """
                 SELECT payload_json
@@ -161,7 +161,7 @@ class StoreVisualMixin:
         params.append(limit)
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT payload_json
@@ -181,7 +181,7 @@ class StoreVisualMixin:
     ) -> list[dict[str, Any]]:
         if limit <= 0:
             return []
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -207,7 +207,7 @@ class StoreVisualMixin:
             return []
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT DISTINCT substr(r.observed_at, 1, 10) AS local_date
@@ -246,7 +246,7 @@ class StoreVisualMixin:
         params: list[Any] = [memory_set_id, f"{local_date}T00:00:00", f"{end_date}T00:00:00"]
         if limit is not None:
             params.append(limit)
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT payload_json
@@ -286,7 +286,7 @@ class StoreVisualMixin:
         params: list[Any] = [memory_set_id, "excluded", limit]
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT payload_json
@@ -320,7 +320,7 @@ class StoreVisualMixin:
             return []
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT r.payload_json
@@ -357,7 +357,7 @@ class StoreVisualMixin:
             return []
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -388,7 +388,7 @@ class StoreVisualMixin:
         candidate_limit = max(limit * 12, 48)
 
         # FTS候補
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT r.payload_json

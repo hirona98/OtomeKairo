@@ -101,7 +101,7 @@ class SQLiteMemoryStore(
         query += "\nORDER BY queued_at ASC, rowid ASC"
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, params).fetchall()
 
         # 結果
@@ -128,7 +128,7 @@ class SQLiteMemoryStore(
             query += f"\nWHERE {' AND '.join(clauses)}"
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(query, params).fetchone()
 
         # 結果
@@ -136,7 +136,7 @@ class SQLiteMemoryStore(
 
     def get_memory_postprocess_job(self, cycle_id: str) -> dict[str, Any] | None:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 """
                 SELECT payload_json
@@ -169,7 +169,7 @@ class SQLiteMemoryStore(
         ))
 
         # トランザクション
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             cycle_rows = conn.execute(
                 """
                 SELECT cycle_id, trigger_kind, started_at, finished_at
@@ -382,7 +382,7 @@ class SQLiteMemoryStore(
         memory_unit_ids: list[Any],
     ) -> list[dict[str, Any]]:
         # ID 指定で memory_units を読み込む。
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             return self._load_memory_units_by_id(
                 conn,
                 memory_set_id=memory_set_id,
@@ -392,7 +392,7 @@ class SQLiteMemoryStore(
     def list_cycle_summaries(self, limit: int) -> list[dict[str, Any]]:
         # 一覧俯瞰用に、入力・結果・判断理由を trace から投影して載せる。
         # 保存済み cycle_summary に無い過去行でも、trace があれば同じ shape で返す。
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT
@@ -439,7 +439,7 @@ class SQLiteMemoryStore(
 
     def get_cycle_trace(self, cycle_id: str) -> dict[str, Any] | None:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 """
                 SELECT payload_json
@@ -462,7 +462,7 @@ class SQLiteMemoryStore(
         limit: int,
     ) -> list[dict[str, Any]]:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -502,7 +502,7 @@ class SQLiteMemoryStore(
         current_time: str,
     ) -> dict[str, Any] | None:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 """
                 SELECT payload_json
@@ -527,7 +527,7 @@ class SQLiteMemoryStore(
 
     def get_autonomous_run(self, *, run_id: str) -> dict[str, Any] | None:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 """
                 SELECT payload_json
@@ -573,7 +573,7 @@ class SQLiteMemoryStore(
             params.append(max(int(limit), 1))
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, params).fetchall()
 
         # 結果
@@ -587,7 +587,7 @@ class SQLiteMemoryStore(
         limit: int = 10,
     ) -> list[dict[str, Any]]:
         # active は即時 due、waiting_timer は next_run_at 到来時に due として扱う。
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -625,7 +625,7 @@ class SQLiteMemoryStore(
         limit: int,
     ) -> list[dict[str, Any]]:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -799,7 +799,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 query,
                 params,
@@ -819,7 +819,7 @@ class SQLiteMemoryStore(
         limit: int,
     ) -> list[dict[str, Any]]:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT event_id, cycle_id, role, text, interaction_ref, speaker_ref, participant_refs_json, created_at
@@ -859,7 +859,7 @@ class SQLiteMemoryStore(
         limit_per_interaction: int,
     ) -> list[dict[str, Any]]:
         # 各場の取得枠を分け、発話の多い場が他の会話を押し出さないようにする。
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 WITH ranked AS (
@@ -904,7 +904,7 @@ class SQLiteMemoryStore(
         interaction_ref: str,
         limit: int,
     ) -> list[dict[str, Any]]:
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -956,7 +956,7 @@ class SQLiteMemoryStore(
         direction = "ASC" if boundary == "first" else "DESC"
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT event_id, cycle_id, memory_set_id, kind, role, text, created_at, payload_json,
@@ -1002,7 +1002,7 @@ class SQLiteMemoryStore(
             params.append(f"%{term.strip()}%")
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT event_id, cycle_id, memory_set_id, kind, role, text, created_at, payload_json,
@@ -1042,7 +1042,7 @@ class SQLiteMemoryStore(
         self._append_evidence_scope(clauses, params, target_person_ref, target_interaction_ref)
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT event_id, cycle_id, memory_set_id, kind, role, text, created_at, payload_json,
@@ -1120,7 +1120,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             count = conn.execute(query, params).fetchone()[0]
 
         # 結果
@@ -1147,7 +1147,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             count = conn.execute(query, params).fetchone()[0]
 
         # 結果
@@ -1170,7 +1170,7 @@ class SQLiteMemoryStore(
         if pending:
             excluded = f"AND memory_unit_id NOT IN ({', '.join('?' for _ in pending)})"
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT payload_json
@@ -1284,7 +1284,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果
@@ -1339,7 +1339,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果
@@ -1378,7 +1378,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果
@@ -1407,7 +1407,7 @@ class SQLiteMemoryStore(
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果
@@ -1422,7 +1422,7 @@ class SQLiteMemoryStore(
         limit: int,
     ) -> list[dict[str, Any]]:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json

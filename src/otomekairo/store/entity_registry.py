@@ -105,7 +105,7 @@ class StoreEntityRegistryMixin:
 
         # クエリ
         resolved: dict[str, str] = {}
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             for entity_ref in normalized_refs:
                 if self._load_entity_registry_record(
                     conn,
@@ -122,7 +122,7 @@ class StoreEntityRegistryMixin:
 
     def list_entity_registry_records(self, *, memory_set_id: str, limit: int = 50) -> list[dict[str, Any]]:
         # inspection と検証用
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -145,7 +145,7 @@ class StoreEntityRegistryMixin:
         normalized_refs = self._normalized_entity_ref_list(entity_refs)
         if not normalized_refs:
             return []
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             records = [
                 self._load_entity_registry_record(
                     conn,

@@ -141,7 +141,7 @@ class StoreVectorMixin:
             WHERE memory_set_id = ?
               AND ({clauses})
         """
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, params).fetchall()
         return {
             (str(row["source_kind"]), str(row["source_id"])): {

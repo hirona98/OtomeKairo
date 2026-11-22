@@ -76,7 +76,7 @@ class StoreActivityMixin:
         self, *, memory_set_id: str, actor_ref: str, current_time: str,
     ) -> dict[str, Any] | None:
         # Expiry removes current validity, not the previously observed activity.
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 "SELECT payload_json FROM activity_states "
                 "WHERE memory_set_id = ? AND actor_ref = ? AND updated_at <= ? "
@@ -93,7 +93,7 @@ class StoreActivityMixin:
         limit: int,
     ) -> list[dict[str, Any]]:
         # inspectionでは人物を選ばず、現在有効な状態を人物参照付きで列挙する。
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json

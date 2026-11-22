@@ -21,7 +21,7 @@ class StoreEventEvidenceMixin:
         requested = [value for value in event_ids if isinstance(value, str)]
         if not requested:
             return []
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             records = self._load_evidence_events(conn, memory_set_id=memory_set_id, event_ids=requested)
         by_id = {record["event_id"]: record for record in records}
         return [by_id[value] for value in requested if value in by_id][:limit]

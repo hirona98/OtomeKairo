@@ -189,7 +189,7 @@ class StoreMemoryLinksMixin:
         placeholders = ", ".join("?" for _ in normalized_memory_unit_ids)
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT

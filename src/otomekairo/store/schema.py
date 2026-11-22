@@ -17,44 +17,60 @@ SUPPORTED_MEMORY_DB_VERSIONS = {0, CURRENT_MEMORY_DB_VERSION}
 # スキーマMixin
 class StoreSchemaMixin:
     def _initialize_memory_db(self) -> None:
-        # 現行 schema 以外は受け付けない。
-        with self._memory_db() as conn:
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version not in SUPPORTED_MEMORY_DB_VERSIONS:
-                debug_log("Store", f"memory_db unsupported_schema user_version={version}", level="ERROR")
-                raise RuntimeError(
-                    f"Unsupported memory.db schema version: {version}. "
-                    f"Expected {CURRENT_MEMORY_DB_VERSION}."
-                )
+        # 現行 schema 以外は受け付けない。WAL mode は初期化時に一度だけ設定する。
+        with self._memory_db_lock:
+            conn = self._open_memory_db(load_vec=True, enable_wal=True)
+            try:
+                with conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    version = conn.execute("PRAGMA user_version").fetchone()[0]
+                    if version not in SUPPORTED_MEMORY_DB_VERSIONS:
+                        debug_log("Store", f"memory_db unsupported_schema user_version={version}", level="ERROR")
+                        raise RuntimeError(
+                            f"Unsupported memory.db schema version: {version}. "
+                            f"Expected {CURRENT_MEMORY_DB_VERSION}."
+                        )
 
-            self._apply_current_schema(conn)
-            if version == 0:
-                conn.execute("INSERT INTO internal_id_sequence(id, last_value) VALUES (1, 0)")
-            elif conn.execute("SELECT 1 FROM internal_id_sequence WHERE id = 1").fetchone() is None:
-                raise RuntimeError("Internal ID sequence is missing.")
-            if version != CURRENT_MEMORY_DB_VERSION:
-                conn.execute(f"PRAGMA user_version = {CURRENT_MEMORY_DB_VERSION}")
-                debug_log("Store", f"memory_db initialized user_version={CURRENT_MEMORY_DB_VERSION}")
-            else:
-                debug_log("Store", f"memory_db schema ready user_version={version}")
+                    self._apply_current_schema(conn)
+                    if version == 0:
+                        conn.execute("INSERT INTO internal_id_sequence(id, last_value) VALUES (1, 0)")
+                    elif conn.execute("SELECT 1 FROM internal_id_sequence WHERE id = 1").fetchone() is None:
+                        raise RuntimeError("Internal ID sequence is missing.")
+                    if version != CURRENT_MEMORY_DB_VERSION:
+                        conn.execute(f"PRAGMA user_version = {CURRENT_MEMORY_DB_VERSION}")
+                        debug_log("Store", f"memory_db initialized user_version={CURRENT_MEMORY_DB_VERSION}")
+                    else:
+                        debug_log("Store", f"memory_db schema ready user_version={version}")
+            finally:
+                conn.close()
 
-    def _open_memory_db(self) -> sqlite3.Connection:
+    def _open_memory_db(
+        self,
+        *,
+        load_vec: bool = True,
+        enable_wal: bool = False,
+        read_only: bool = False,
+    ) -> sqlite3.Connection:
         # 接続
         conn = sqlite3.connect(self.memory_db_path)
         conn.row_factory = sqlite3.Row
-        conn.enable_load_extension(True)
-        sqlite_vec.load(conn)
-        conn.enable_load_extension(False)
+        if load_vec:
+            conn.enable_load_extension(True)
+            sqlite_vec.load(conn)
+            conn.enable_load_extension(False)
 
         # pragma群
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
+        if enable_wal:
+            conn.execute("PRAGMA journal_mode = WAL")
+        if read_only:
+            conn.execute("PRAGMA query_only = ON")
         conn.execute("PRAGMA busy_timeout = 5000")
         return conn
 
     @contextmanager
     def _memory_db(self) -> sqlite3.Connection:
-        # 接続ライフサイクル
+        # 書き込み・read-modify-write 用の直列化接続。
         with self._memory_db_lock:
             conn = self._open_memory_db()
             try:
@@ -64,6 +80,20 @@ class StoreSchemaMixin:
                     yield conn
             finally:
                 conn.close()
+
+    @contextmanager
+    def _memory_db_read(self, *, load_vec: bool = False) -> sqlite3.Connection:
+        # 純粋 SELECT 用。WAL 並行読み取りを活かすためロックと BEGIN IMMEDIATE を取らない。
+        conn = self._open_memory_db(load_vec=load_vec, read_only=True)
+        try:
+            conn.execute("BEGIN")
+            try:
+                yield conn
+            finally:
+                if conn.in_transaction:
+                    conn.rollback()
+        finally:
+            conn.close()
 
     def _apply_current_schema(self, conn: sqlite3.Connection) -> None:
         # 現行 schema 全体
@@ -82,6 +112,9 @@ class StoreSchemaMixin:
                 fingerprint TEXT,
                 PRIMARY KEY (kind, scope, identity_key)
             );
+
+            CREATE INDEX IF NOT EXISTS idx_internal_identities_scope
+            ON internal_identities(scope);
 
             CREATE TABLE IF NOT EXISTS events (
                 event_id TEXT PRIMARY KEY,
@@ -108,6 +141,9 @@ class StoreSchemaMixin:
 
             CREATE INDEX IF NOT EXISTS idx_events_interaction_created_at
             ON events(memory_set_id, interaction_ref, created_at);
+
+            CREATE INDEX IF NOT EXISTS idx_events_memory_set_kind_created_at
+            ON events(memory_set_id, kind, created_at);
 
             CREATE TABLE IF NOT EXISTS retrieval_runs (
                 cycle_id TEXT PRIMARY KEY,
@@ -147,6 +183,9 @@ class StoreSchemaMixin:
                 selected_memory_set_id TEXT NOT NULL,
                 payload_json TEXT NOT NULL
             );
+
+            CREATE INDEX IF NOT EXISTS idx_cycle_traces_memory_set
+            ON cycle_traces(selected_memory_set_id);
 
             CREATE TABLE IF NOT EXISTS drive_states (
                 drive_id TEXT PRIMARY KEY,

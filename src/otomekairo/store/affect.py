@@ -230,7 +230,7 @@ class StoreAffectMixin:
 
     def get_mood_state(self, *, memory_set_id: str, current_time: str) -> dict[str, Any]:
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             row = conn.execute(
                 """
                 SELECT payload_json
@@ -284,7 +284,7 @@ class StoreAffectMixin:
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果
@@ -318,7 +318,7 @@ class StoreAffectMixin:
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果
@@ -347,7 +347,7 @@ class StoreAffectMixin:
         """
 
         # クエリ
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(query, (*params, limit)).fetchall()
 
         # 結果

@@ -367,39 +367,44 @@ class ConfigStore:
         return self.get_voice_speaker(person_ref)
 
     def _initialize_config_db(self) -> None:
-        # 現行 schema 以外は受け付けない。
-        with self._config_db() as conn:
-            version = conn.execute("PRAGMA user_version").fetchone()[0]
-            if version not in SUPPORTED_CONFIG_DB_VERSIONS:
-                debug_log("Store", f"config_db unsupported_schema user_version={version}", level="ERROR")
-                raise RuntimeError(
-                    f"Unsupported config.db schema version: {version}. "
-                    f"Expected {CURRENT_CONFIG_DB_VERSION}."
-                )
+        # 現行 schema 以外は受け付けない。WAL mode は初期化時に一度だけ設定する。
+        conn = self._open_config_db(enable_wal=True)
+        try:
+            with conn:
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                if version not in SUPPORTED_CONFIG_DB_VERSIONS:
+                    debug_log("Store", f"config_db unsupported_schema user_version={version}", level="ERROR")
+                    raise RuntimeError(
+                        f"Unsupported config.db schema version: {version}. "
+                        f"Expected {CURRENT_CONFIG_DB_VERSION}."
+                    )
 
-            self._apply_current_schema(conn)
-            if version == 0:
-                # selected_conversation_display_name_id の FK を満たすため、
-                # 呼ばれ方定義を current_config より先に書き込む。
-                state = build_default_state()
-                self._write_conversation_display_names(
-                    conn,
-                    state.get("conversation_display_names", {}),
-                )
-                self._write_state(conn, state)
-                conn.execute(f"PRAGMA user_version = {CURRENT_CONFIG_DB_VERSION}")
-                debug_log("Store", f"config_db initialized user_version={CURRENT_CONFIG_DB_VERSION}")
-            else:
-                debug_log("Store", f"config_db schema ready user_version={version}")
+                self._apply_current_schema(conn)
+                if version == 0:
+                    # selected_conversation_display_name_id の FK を満たすため、
+                    # 呼ばれ方定義を current_config より先に書き込む。
+                    state = build_default_state()
+                    self._write_conversation_display_names(
+                        conn,
+                        state.get("conversation_display_names", {}),
+                    )
+                    self._write_state(conn, state)
+                    conn.execute(f"PRAGMA user_version = {CURRENT_CONFIG_DB_VERSION}")
+                    debug_log("Store", f"config_db initialized user_version={CURRENT_CONFIG_DB_VERSION}")
+                else:
+                    debug_log("Store", f"config_db schema ready user_version={version}")
+        finally:
+            conn.close()
 
-    def _open_config_db(self) -> sqlite3.Connection:
+    def _open_config_db(self, *, enable_wal: bool = False) -> sqlite3.Connection:
         # 接続
         conn = sqlite3.connect(self.config_db_path)
         conn.row_factory = sqlite3.Row
 
         # pragma群
         conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
+        if enable_wal:
+            conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA busy_timeout = 5000")
         return conn
 

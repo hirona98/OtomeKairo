@@ -90,7 +90,7 @@ class StoreRelationIndexMixin:
 
     def list_relation_index_records(self, *, memory_set_id: str, limit: int = 50) -> list[dict[str, Any]]:
         # inspection 用の現在索引。
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 """
                 SELECT payload_json
@@ -122,7 +122,7 @@ class StoreRelationIndexMixin:
             return self._empty_relation_recall_result()
         placeholders = ", ".join("?" for _ in refs)
         query_limit = max(int(limit) * 4, 24)
-        with self._memory_db() as conn:
+        with self._memory_db_read() as conn:
             rows = conn.execute(
                 f"""
                 SELECT payload_json
