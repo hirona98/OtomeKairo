@@ -34,13 +34,23 @@ class OnvifPtzController:
 
     def service_capability(self) -> dict[str, Any]:
         with self._lock:
-            profiles = self._media_service().GetProfiles()
-            token = self._select_profile_token(profiles)
-            self._ptz_service().GetServiceCapabilities()
-            return {
-                "profile_count": len(profiles),
-                "profile_token_present": bool(token),
-            }
+            try:
+                profiles = self._media_service().GetProfiles()
+                token = self._select_profile_token(profiles)
+                self._ptz_service().GetServiceCapabilities()
+                return {
+                    "profile_count": len(profiles),
+                    "profile_token_present": bool(token),
+                }
+            except Exception:
+                self._reset_client()
+                raise
+
+    def _reset_client(self) -> None:
+        self._camera = None
+        self._media = None
+        self._ptz = None
+        self._profile_token = None
 
     def _duration_for_amount(self, amount: str) -> float:
         if amount == "small":
@@ -50,14 +60,19 @@ class OnvifPtzController:
         raise PtzError("unsupported_amount")
 
     def _continuous_move(self, *, x: float, y: float, duration_seconds: float) -> None:
-        ptz = self._ptz_service()
-        profile_token = self._profile_token_value()
+        try:
+            ptz = self._ptz_service()
+            profile_token = self._profile_token_value()
+        except Exception:
+            self._reset_client()
+            raise
         request = ptz.create_type("ContinuousMove")
         request.ProfileToken = profile_token
         request.Velocity = {"PanTilt": {"x": x, "y": y}}
         try:
             ptz.ContinuousMove(request)
         except Exception as exc:  # noqa: BLE001
+            self._reset_client()
             raise PtzError("ptz_move_failed") from exc
         try:
             time.sleep(duration_seconds)
@@ -72,6 +87,7 @@ class OnvifPtzController:
         try:
             ptz.Stop(request)
         except Exception as exc:  # noqa: BLE001
+            self._reset_client()
             raise PtzError("ptz_stop_failed") from exc
 
     def _profile_token_value(self) -> str:

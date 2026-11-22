@@ -156,8 +156,11 @@ class StoreVisualMixin:
         if normalized_query:
             query_terms = self._visual_observation_query_terms(normalized_query)
             if query_terms:
-                clauses.append("(" + " OR ".join("payload_json LIKE ?" for _ in query_terms) + ")")
-                params.extend(f"%{term.strip()}%" for term in query_terms)
+                clauses.append("(" + " OR ".join("payload_json LIKE ? ESCAPE '\\'" for _ in query_terms) + ")")
+                params.extend(
+                    f"%{self._escape_like_term(term.strip())}%"
+                    for term in query_terms
+                )
         params.append(limit)
 
         # クエリ

@@ -782,14 +782,14 @@ class OtomeKairoHandler(BaseHTTPRequestHandler):
                 self._write_success(HTTPStatus.OK, self.server.service.get_current_state_inspection(token))
                 return
             if method == "GET" and parsed.path == "/api/inspection/memory-snapshot":
-                unit_limit = int(query.get("unit_limit", ["12"])[0])
-                episode_limit = int(query.get("episode_limit", ["8"])[0])
+                unit_limit = self._parse_positive_int_query(query, "unit_limit", default=12)
+                episode_limit = self._parse_positive_int_query(query, "episode_limit", default=8)
                 self._write_success(
                     HTTPStatus.OK,
                     self.server.service.get_memory_snapshot_inspection(
                         token,
-                        unit_limit=max(unit_limit, 1),
-                        episode_limit=max(episode_limit, 1),
+                        unit_limit=unit_limit,
+                        episode_limit=episode_limit,
                     ),
                 )
                 return
@@ -797,13 +797,13 @@ class OtomeKairoHandler(BaseHTTPRequestHandler):
                 self._write_success(HTTPStatus.OK, self.server.service.get_capability_inspection(token))
                 return
             if method == "GET" and parsed.path == "/api/inspection/visual-digests":
-                limit = int(query.get("limit", ["20"])[0])
+                limit = self._parse_positive_int_query(query, "limit", default=20)
                 local_date = query.get("local_date", [None])[0]
                 self._write_success(
                     HTTPStatus.OK,
                     self.server.service.get_visual_digest_inspection(
                         token,
-                        limit=max(limit, 1),
+                        limit=limit,
                         local_date=local_date,
                     ),
                 )
@@ -1557,6 +1557,27 @@ class OtomeKairoHandler(BaseHTTPRequestHandler):
         else:
             raise ServiceError(404, "route_not_found", "The requested route does not exist.")
         self._write_success(HTTPStatus.OK, result)
+
+    def _parse_positive_int_query(
+        self,
+        query: dict[str, list[str]],
+        name: str,
+        *,
+        default: int,
+    ) -> int:
+        raw_values = query.get(name)
+        if not raw_values:
+            return default
+        raw_value = raw_values[0].strip()
+        try:
+            value = int(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise ServiceError(
+                400,
+                "invalid_query_parameter",
+                f"Query parameter '{name}' must be an integer.",
+            ) from exc
+        return max(value, 1)
 
     def _clamp_inspection_limit(self, raw_value: str | None, *, default: int) -> int:
         # inspection 一覧の limit を閉じた範囲に固定する。

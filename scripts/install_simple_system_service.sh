@@ -40,6 +40,7 @@ chown -R "${SERVICE_USER}:${SERVICE_USER}" "${EXPECTED_REPO_ROOT}"
 runuser -u "${SERVICE_USER}" -- "${EXPECTED_REPO_ROOT}/scripts/prepare_service_env.sh"
 
 unit_file="$(mktemp)"
+trap 'rm -f "${unit_file}"' EXIT
 cat >"${unit_file}" <<EOF
 [Unit]
 Description=OtomeKairo

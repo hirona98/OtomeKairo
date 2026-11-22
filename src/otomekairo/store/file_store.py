@@ -50,6 +50,10 @@ class SQLiteMemoryStore(
         self._initialize_memory_db()
         self.ensure_visual_observation_search_index()
 
+    @staticmethod
+    def _escape_like_term(term: str) -> str:
+        return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
     def upsert_reflection_run(self, *, reflection_run: dict[str, Any]) -> None:
         # トランザクション
         with self._memory_db() as conn:
@@ -214,28 +218,45 @@ class SQLiteMemoryStore(
             }
 
             recalled_rows = []
-            for memory_unit_id in recalled_ids:
-                row = conn.execute(
-                    """
+            if recalled_ids:
+                recalled_placeholders = ", ".join("?" for _ in recalled_ids)
+                recalled_rows_raw = conn.execute(
+                    f"""
                     SELECT
-                        rev.payload_json AS revision_payload_json,
-                        unit.payload_json AS unit_payload_json,
-                        rev.operation AS operation,
-                        rev.occurred_at AS occurred_at
-                    FROM revisions AS rev
-                    JOIN memory_units AS unit
-                      ON unit.memory_set_id = rev.memory_set_id
-                     AND unit.memory_unit_id = rev.memory_unit_id
-                    WHERE rev.memory_set_id = ?
-                      AND rev.memory_unit_id = ?
-                      AND rev.occurred_at < ?
-                    ORDER BY rev.occurred_at DESC, rev.rowid DESC
-                    LIMIT 1
+                        revision_payload_json,
+                        unit_payload_json,
+                        operation,
+                        occurred_at,
+                        memory_unit_id
+                    FROM (
+                        SELECT
+                            rev.payload_json AS revision_payload_json,
+                            unit.payload_json AS unit_payload_json,
+                            rev.operation AS operation,
+                            rev.occurred_at AS occurred_at,
+                            rev.memory_unit_id AS memory_unit_id,
+                            ROW_NUMBER() OVER (
+                                PARTITION BY rev.memory_unit_id
+                                ORDER BY rev.occurred_at DESC, rev.rowid DESC
+                            ) AS row_num
+                        FROM revisions AS rev
+                        JOIN memory_units AS unit
+                          ON unit.memory_set_id = rev.memory_set_id
+                         AND unit.memory_unit_id = rev.memory_unit_id
+                        WHERE rev.memory_set_id = ?
+                          AND rev.memory_unit_id IN ({recalled_placeholders})
+                          AND rev.occurred_at < ?
+                    )
+                    WHERE row_num = 1
                     """,
-                    (memory_set_id, memory_unit_id, before_finished_at),
-                ).fetchone()
-                if row is not None:
-                    recalled_rows.append(row)
+                    (memory_set_id, *recalled_ids, before_finished_at),
+                ).fetchall()
+                recalled_by_id = {row["memory_unit_id"]: row for row in recalled_rows_raw}
+                recalled_rows = [
+                    recalled_by_id[unit_id]
+                    for unit_id in recalled_ids
+                    if unit_id in recalled_by_id
+                ]
 
             revision_rows = conn.execute(
                 """
@@ -286,11 +307,6 @@ class SQLiteMemoryStore(
                 if not source_cycle_ids:
                     continue
 
-                related_memory_units = self._load_memory_units_by_id(
-                    conn,
-                    memory_set_id=memory_set_id,
-                    memory_unit_ids=revision.get("related_memory_unit_ids", []),
-                )
                 targets.append(
                     {
                         "memory_unit": unit,
@@ -303,11 +319,41 @@ class SQLiteMemoryStore(
                             for cycle_id in source_cycle_ids
                             if cycle_id in cycle_by_id
                         ],
-                        "related_memory_units": related_memory_units,
+                        "related_memory_units": [],
                     }
                 )
                 if len(targets) >= limit:
                     break
+
+            all_related_ids = [
+                related_id
+                for target in targets
+                for related_id in target["revision"].get("related_memory_unit_ids", [])
+                if isinstance(related_id, str) and related_id
+            ]
+            if all_related_ids:
+                related_units = self._load_memory_units_by_id(
+                    conn,
+                    memory_set_id=memory_set_id,
+                    memory_unit_ids=all_related_ids,
+                )
+                related_by_id = {
+                    unit_payload["memory_unit_id"]: unit_payload
+                    for unit_payload in related_units
+                    if isinstance(unit_payload.get("memory_unit_id"), str)
+                }
+                for target in targets:
+                    seen_related: set[str] = set()
+                    ordered_related: list[dict[str, Any]] = []
+                    for related_id in target["revision"].get("related_memory_unit_ids", []):
+                        if (
+                            isinstance(related_id, str)
+                            and related_id in related_by_id
+                            and related_id not in seen_related
+                        ):
+                            seen_related.add(related_id)
+                            ordered_related.append(related_by_id[related_id])
+                    target["related_memory_units"] = ordered_related
 
         # 結果
         return targets
@@ -998,8 +1044,8 @@ class SQLiteMemoryStore(
         for term in query_terms:
             if not isinstance(term, str) or not term.strip():
                 continue
-            clauses.append("text LIKE ?")
-            params.append(f"%{term.strip()}%")
+            clauses.append("text LIKE ? ESCAPE '\\'")
+            params.append(f"%{self._escape_like_term(term.strip())}%")
 
         # クエリ
         with self._memory_db_read() as conn:

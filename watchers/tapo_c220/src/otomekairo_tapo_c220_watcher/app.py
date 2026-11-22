@@ -199,10 +199,16 @@ class TapoC220Watcher:
         if not snapshot_dir.is_dir():
             return
         now = time.time()
-        snapshots = sorted(snapshot_dir.glob("snapshot-*.jpg"), key=lambda path: path.stat().st_mtime, reverse=True)
-        for index, snapshot in enumerate(snapshots):
+        entries: list[tuple[float, Path]] = []
+        for snapshot in snapshot_dir.glob("snapshot-*.jpg"):
             try:
-                too_old = now - snapshot.stat().st_mtime > max_age_hours * 3600.0
+                entries.append((snapshot.stat().st_mtime, snapshot))
+            except OSError:
+                continue
+        entries.sort(key=lambda item: item[0], reverse=True)
+        for index, (mtime, snapshot) in enumerate(entries):
+            try:
+                too_old = now - mtime > max_age_hours * 3600.0
                 if index >= max_count or too_old:
                     snapshot.unlink()
             except OSError:

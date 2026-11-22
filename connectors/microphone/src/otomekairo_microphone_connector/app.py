@@ -533,55 +533,84 @@ class MicrophoneConnector:
                     }
                 )
             )
+            playback_queue: queue.Queue[tuple[bytes, int] | None] = queue.Queue()
+            playback_error: list[BaseException] = []
+
+            def playback_worker() -> None:
+                while True:
+                    item = playback_queue.get()
+                    if item is None:
+                        return
+                    wav_payload, target_device_index = item
+                    try:
+                        self._play_wav(wav_payload, device_index=target_device_index)
+                    except BaseException as exc:  # noqa: BLE001
+                        playback_error.append(exc)
+                        return
+
+            playback_thread = threading.Thread(
+                target=playback_worker,
+                name="otomekairo-microphone-audio-playback",
+                daemon=True,
+            )
+            playback_thread.start()
             pending_metadata: dict[str, Any] | None = None
             last_config_poll = 0.0
-            while True:
-                now = time.monotonic()
-                if now - last_config_poll >= CONFIG_POLL_SECONDS:
-                    current = self._fetch_output_state()
-                    current_devices = self._list_alsa_devices(direction="output")
-                    current_match = (
-                        self._find_selected_device(
-                            current_devices,
-                            current["local_output_device"],
+            try:
+                while True:
+                    if playback_error:
+                        raise playback_error[0]
+                    now = time.monotonic()
+                    if now - last_config_poll >= CONFIG_POLL_SECONDS:
+                        current = self._fetch_output_state()
+                        current_devices = self._list_alsa_devices(direction="output")
+                        current_match = (
+                            self._find_selected_device(
+                                current_devices,
+                                current["local_output_device"],
+                            )
+                            if current["local_output_device"] is not None
+                            else None
                         )
-                        if current["local_output_device"] is not None
-                        else None
-                    )
-                    if (
-                        current["destination"] not in {
-                            "otomekairo",
-                            "cocoro_console",
-                        }
-                        or current["local_output_device"] != selected_device
-                        or current_match is None
-                    ):
-                        raise ReconnectRequested("Audio output settings changed.")
-                    device_index = current_match["device_index"]
-                    last_config_poll = now
-                try:
-                    message = websocket.recv(timeout=CONFIG_POLL_SECONDS)
-                except TimeoutError:
-                    continue
-                if isinstance(message, str):
-                    event = json.loads(message)
-                    if event.get("type") != "assistant_audio":
+                        if (
+                            current["destination"] not in {
+                                "otomekairo",
+                                "cocoro_console",
+                            }
+                            or current["local_output_device"] != selected_device
+                            or current_match is None
+                        ):
+                            raise ReconnectRequested("Audio output settings changed.")
+                        device_index = current_match["device_index"]
+                        last_config_poll = now
+                    try:
+                        message = websocket.recv(timeout=CONFIG_POLL_SECONDS)
+                    except TimeoutError:
                         continue
-                    data = event.get("data")
-                    pending_metadata = (
-                        data
-                        if isinstance(data, dict)
-                        and data.get("status") == "succeeded"
-                        else None
-                    )
-                    continue
-                if not isinstance(message, bytes) or pending_metadata is None:
-                    raise ConnectorError("assistant_audio binary ordering is invalid.")
-                metadata = pending_metadata
-                pending_metadata = None
-                if metadata.get("byte_count") != len(message):
-                    raise ConnectorError("assistant_audio byte_count mismatch.")
-                self._play_wav(message, device_index=device_index)
+                    if isinstance(message, str):
+                        event = json.loads(message)
+                        if event.get("type") != "assistant_audio":
+                            continue
+                        data = event.get("data")
+                        pending_metadata = (
+                            data
+                            if isinstance(data, dict)
+                            and data.get("status") == "succeeded"
+                            else None
+                        )
+                        continue
+                    if not isinstance(message, bytes) or pending_metadata is None:
+                        raise ConnectorError("assistant_audio binary ordering is invalid.")
+                    metadata = pending_metadata
+                    pending_metadata = None
+                    if metadata.get("byte_count") != len(message):
+                        raise ConnectorError("assistant_audio byte_count mismatch.")
+                    if playback_error:
+                        raise playback_error[0]
+                    playback_queue.put((message, device_index))
+            finally:
+                playback_queue.put(None)
+                playback_thread.join(timeout=5.0)
 
     def _fetch_output_state(self) -> dict[str, Any]:
         request = urllib.request.Request(
@@ -601,7 +630,9 @@ class MicrophoneConnector:
                 payload = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, json.JSONDecodeError) as exc:
             raise ConnectorError("audio output state could not be fetched.") from exc
-        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(payload, dict) or payload.get("ok") is not True:
+            raise ConnectorError("audio output state response is invalid.")
+        data = payload.get("data")
         if not isinstance(data, dict) or data.get("destination") not in {
             "otomekairo",
             "cocoro_console",

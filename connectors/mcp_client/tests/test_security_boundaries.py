@@ -32,6 +32,22 @@ class McpConnectorSecurityBoundaryTests(unittest.TestCase):
             params.env,
             {"PATH": "/safe/bin", "ELYTH_TOKEN": "configured-secret"},
         )
+        self.assertIsNone(params.cwd)
+
+    def test_child_process_passes_cwd_directly_without_global_chdir(self) -> None:
+        server = McpServerConfig(
+            mcp_server_id="elyth",
+            transport="stdio",
+            command="elyth-mcp",
+            args=[],
+            env={},
+            cwd="/tmp/example-workdir",
+            url=None,
+            headers={},
+        )
+        with patch.dict(os.environ, {"PATH": "/safe/bin"}, clear=True):
+            params = _server_params(server)
+        self.assertEqual(str(params.cwd), "/tmp/example-workdir")
 
     def test_mcp_arguments_are_removed_from_event_trace_payload(self) -> None:
         event = {

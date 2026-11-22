@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -81,9 +81,8 @@ async def _client_session(server: McpServerConfig):
 async def _transport_streams(server: McpServerConfig):
     if server.transport == "stdio":
         params = _server_params(server)
-        with _working_directory(server):
-            async with stdio_client(params) as (read, write):
-                yield read, write
+        async with stdio_client(params) as (read, write):
+            yield read, write
         return
     if server.transport != "streamable_http" or server.url is None:
         raise RuntimeError(f"Unsupported MCP transport: {server.transport}")
@@ -114,26 +113,12 @@ def _server_params(server: McpServerConfig) -> StdioServerParameters:
     # MCP child へ親 process の credential を継承せず、実行に必要な PATH と server 固有値だけを渡す。
     env = {"PATH": os.environ["PATH"]}
     env.update(server.env)
-    return StdioServerParameters(command=server.command, args=server.args, env=env)
-
-
-def _working_directory(server: McpServerConfig):
-    if not server.cwd:
-        return nullcontext()
-    return _Chdir(server.cwd)
-
-
-class _Chdir:
-    def __init__(self, path: str) -> None:
-        self.path = path
-        self.previous_path = ""
-
-    def __enter__(self) -> None:
-        self.previous_path = os.getcwd()
-        os.chdir(self.path)
-
-    def __exit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
-        os.chdir(self.previous_path)
+    return StdioServerParameters(
+        command=server.command,
+        args=server.args,
+        env=env,
+        cwd=server.cwd or None,
+    )
 
 
 def _to_plain(value: Any) -> Any:

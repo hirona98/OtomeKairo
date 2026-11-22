@@ -2550,6 +2550,10 @@ function findDuplicateName(names) {
 }
 
 async function saveSettings({ closeAfterSave = false } = {}) {
+  if (state.savingSettings) {
+    return;
+  }
+  state.savingSettings = true;
   try {
     syncAllForms();
     const duplicateCameraName = findDuplicateName(
@@ -2673,6 +2677,8 @@ async function saveSettings({ closeAfterSave = false } = {}) {
     }
   } catch (error) {
     showNotice(error.message, true);
+  } finally {
+    state.savingSettings = false;
   }
 }
 
@@ -4922,6 +4928,8 @@ function bindEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") {
       stopWebMicrophone();
+    } else if (document.visibilityState === "visible") {
+      refreshDashboard({ silent: true });
     }
   });
   navigator.mediaDevices?.addEventListener("devicechange", () => {
@@ -4945,7 +4953,12 @@ async function startApp() {
   await refreshWebMicrophoneDevices({ requestPermission: false });
   renderWebMicrophoneControls();
   connectEventStream();
-  state.dashboardTimer = window.setInterval(() => refreshDashboard({ silent: true }), 5000);
+  state.dashboardTimer = window.setInterval(() => {
+    if (document.hidden) {
+      return;
+    }
+    refreshDashboard({ silent: true });
+  }, 5000);
 }
 
 startApp();

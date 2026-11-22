@@ -556,10 +556,7 @@ class ServiceInputActivityMixin:
         return payload or None
 
     def _activity_age_label(self, updated_at: str, *, current_time: str) -> str:
-        try:
-            seconds = max(0, int((self._parse_iso(current_time) - self._parse_iso(updated_at)).total_seconds()))
-        except ValueError:
-            return "直近"
+        seconds = max(0, int((self._parse_iso(current_time) - self._parse_iso(updated_at)).total_seconds()))
         if seconds < 90:
             return "直前"
         minutes = seconds // 60

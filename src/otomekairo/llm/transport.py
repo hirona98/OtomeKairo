@@ -170,6 +170,7 @@ def generate_embeddings(
     request_kwargs: dict[str, Any] = {
         "model": _resolve_litellm_model(model_config),
         "input": texts,
+        "timeout": _resolve_timeout_seconds(model_config, default=DEFAULT_COMPLETION_TIMEOUT_SECONDS),
     }
     api_base = _resolve_api_base(model_config)
     if isinstance(api_base, str) and api_base.strip():

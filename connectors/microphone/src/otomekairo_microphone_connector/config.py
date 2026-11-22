@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -199,7 +200,7 @@ def _boolean(value: Any, *, default: bool, label: str) -> bool:
 
 def _positive_number(value: Any, *, default: float, label: str) -> float:
     resolved = default if value is None else value
-    if type(resolved) not in {int, float} or float(resolved) <= 0.0:
+    if type(resolved) not in {int, float} or not math.isfinite(float(resolved)) or float(resolved) <= 0.0:
         raise ConfigError(f"{label} must be a positive number.")
     return float(resolved)
 

@@ -72,7 +72,7 @@ reason=""
 if [[ "${OTOMEKAIRO_FORCE_PIP_INSTALL:-}" == "1" ]]; then
   needs_install=1
   reason="OTOMEKAIRO_FORCE_PIP_INSTALL=1"
-elif ! "${PYTHON}" -c "import importlib.util, sys; sys.exit(0 if importlib.util.find_spec('${IMPORT_NAME}') else 1)"; then
+elif ! "${PYTHON}" -c 'import importlib.util, sys; sys.exit(0 if importlib.util.find_spec(sys.argv[1]) else 1)' "${IMPORT_NAME}"; then
   needs_install=1
   reason="package not importable: ${IMPORT_NAME}"
 else
