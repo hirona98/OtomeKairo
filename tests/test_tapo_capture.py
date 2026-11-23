@@ -65,14 +65,20 @@ class _FakeVideoCapture:
 class _FakeCv2:
     CAP_FFMPEG = 1900
     CAP_PROP_BUFFERSIZE = 38
+    CAP_PROP_OPEN_TIMEOUT_MSEC = 53
+    CAP_PROP_READ_TIMEOUT_MSEC = 54
     IMWRITE_JPEG_QUALITY = 1
 
     def __init__(self, factory) -> None:
         self._factory = factory
         self.open_count = 0
         self.captures: list[_FakeVideoCapture] = []
+        self.open_params: list[int] | None = None
 
-    def VideoCapture(self, _url: str, _backend: int) -> _FakeVideoCapture:
+    def VideoCapture(
+        self, _url: str, _backend: int, params: list[int] | None = None
+    ) -> _FakeVideoCapture:
+        self.open_params = params
         self.open_count += 1
         cap = self._factory(self.open_count)
         self.captures.append(cap)
@@ -148,6 +154,22 @@ class TapoCaptureResidentStreamTests(unittest.TestCase):
         self.assertIn("T", captured_at2)
         self.assertEqual(fake_cv2.open_count, 1)
         self.assertEqual(fake_cv2.captures[0].props.get(_FakeCv2.CAP_PROP_BUFFERSIZE), 1)
+        self.assertEqual(
+            fake_cv2.open_params,
+            [_FakeCv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 2000, _FakeCv2.CAP_PROP_READ_TIMEOUT_MSEC, 2000],
+        )
+
+    def test_single_shot_capture_is_available_for_device_check(self) -> None:
+        fake_cv2 = _FakeCv2(lambda _n: _FakeVideoCapture(lambda: (True, _FakeFrame(b"device-check"))))
+        capture = RtspStillCapture(_camera_config())
+        with patch.object(RtspStillCapture, "_import_cv2", return_value=fake_cv2):
+            with self.assertRaisesRegex(CaptureError, "rtsp_capture_stopped"):
+                capture.capture_frame(timeout_seconds=1.0)
+            self.assertEqual(fake_cv2.open_count, 0)
+            uri = capture.capture_data_uri(timeout_seconds=1.0)
+
+        self.assertEqual(base64.b64decode(uri.split(",", 1)[1]), b"device-check")
+        self.assertTrue(fake_cv2.captures[0].released)
 
     def test_resident_stream_rejects_stale_frame_and_times_out_without_fallback(self) -> None:
         delivered_first = threading.Event()
@@ -173,50 +195,137 @@ class TapoCaptureResidentStreamTests(unittest.TestCase):
                 release_block.set()
                 capture.close()
 
-    def test_invalidate_after_ptz_rejects_pre_ptz_frame_until_new_frame_arrives(self) -> None:
-        allow_post_ptz = threading.Event()
-        delivered_pre_ptz = threading.Event()
+    def test_invalidate_after_ptz_discards_frame_from_in_flight_read(self) -> None:
+        delivered_cached_frame = threading.Event()
+        stale_read_started = threading.Event()
+        finish_stale_read = threading.Event()
         stop_reads = threading.Event()
 
-        def read_fn():
-            if not delivered_pre_ptz.is_set():
-                delivered_pre_ptz.set()
-                return True, _FakeFrame(b"before-ptz")
-            if not allow_post_ptz.wait(timeout=2.0):
-                return False, None
-            if stop_reads.is_set():
-                return False, None
-            time.sleep(0.01)
-            return True, _FakeFrame(b"after-ptz")
+        def read_old_connection():
+            if not delivered_cached_frame.is_set():
+                delivered_cached_frame.set()
+                return True, _FakeFrame(b"cached-before-ptz")
+            if not stale_read_started.is_set():
+                frame = _FakeFrame(b"read-before-ptz")
+                stale_read_started.set()
+                if finish_stale_read.wait(timeout=2.0):
+                    return True, frame
+            stop_reads.wait(timeout=2.0)
+            return False, None
 
-        fake_cv2 = _FakeCv2(lambda _n: _FakeVideoCapture(read_fn))
-        capture = RtspStillCapture(_camera_config(), max_frame_age_seconds=1.5)
+        def read_new_connection():
+            if not stop_reads.wait(timeout=0.01):
+                return True, _FakeFrame(b"after-ptz")
+            return False, None
+
+        fake_cv2 = _FakeCv2(
+            lambda n: _FakeVideoCapture(read_old_connection if n == 1 else read_new_connection)
+        )
+        capture = RtspStillCapture(_camera_config())
         with patch.object(RtspStillCapture, "_import_cv2", return_value=fake_cv2):
             capture.start()
             try:
+                self.assertTrue(stale_read_started.wait(timeout=1.0))
                 uri_before, _ = capture.capture_frame(timeout_seconds=1.0)
                 self.assertEqual(
                     base64.b64decode(uri_before.split(",", 1)[1]),
-                    b"before-ptz",
+                    b"cached-before-ptz",
                 )
                 capture.invalidate_after_ptz()
-
-                def release_later() -> None:
-                    time.sleep(0.05)
-                    allow_post_ptz.set()
-
-                releaser = threading.Thread(target=release_later)
-                releaser.start()
+                finish_stale_read.set()
                 uri_after, _ = capture.capture_frame(timeout_seconds=1.0)
-                releaser.join(timeout=1.0)
                 self.assertEqual(
                     base64.b64decode(uri_after.split(",", 1)[1]),
                     b"after-ptz",
                 )
+                self.assertEqual(fake_cv2.open_count, 2)
+                self.assertTrue(fake_cv2.captures[0].released)
             finally:
-                allow_post_ptz.set()
+                finish_stale_read.set()
                 stop_reads.set()
                 capture.close()
+
+    def test_invalidate_after_ptz_discards_connection_opened_during_ptz(self) -> None:
+        old_open_started = threading.Event()
+        finish_old_open = threading.Event()
+        stop_reads = threading.Event()
+        old_read = Mock(return_value=(True, _FakeFrame(b"opened-before-ptz")))
+
+        def factory(open_index: int) -> _FakeVideoCapture:
+            if open_index == 1:
+                old_open_started.set()
+                finish_old_open.wait(timeout=2.0)
+                return _FakeVideoCapture(old_read)
+
+            def read_new_connection():
+                if not stop_reads.wait(timeout=0.01):
+                    return True, _FakeFrame(b"opened-after-ptz")
+                return False, None
+
+            return _FakeVideoCapture(read_new_connection)
+
+        fake_cv2 = _FakeCv2(factory)
+        capture = RtspStillCapture(_camera_config())
+        with patch.object(RtspStillCapture, "_import_cv2", return_value=fake_cv2):
+            capture.start()
+            try:
+                self.assertTrue(old_open_started.wait(timeout=1.0))
+                capture.invalidate_after_ptz()
+                finish_old_open.set()
+                uri, _ = capture.capture_frame(timeout_seconds=1.0)
+                self.assertEqual(base64.b64decode(uri.split(",", 1)[1]), b"opened-after-ptz")
+                self.assertTrue(fake_cv2.captures[0].released)
+                old_read.assert_not_called()
+            finally:
+                finish_old_open.set()
+                stop_reads.set()
+                capture.close()
+
+    def test_capture_after_ptz_reports_timeout_without_images(self) -> None:
+        old_read_started = threading.Event()
+        finish_old_read = threading.Event()
+        new_read_started = threading.Event()
+        stop_reads = threading.Event()
+
+        def read_old_connection():
+            if not old_read_started.is_set():
+                old_read_started.set()
+                if finish_old_read.wait(timeout=2.0):
+                    return True, _FakeFrame(b"before-ptz")
+            stop_reads.wait(timeout=2.0)
+            return False, None
+
+        def read_new_connection():
+            new_read_started.set()
+            stop_reads.wait(timeout=2.0)
+            return False, None
+
+        fake_cv2 = _FakeCv2(
+            lambda n: _FakeVideoCapture(read_old_connection if n == 1 else read_new_connection)
+        )
+        app = TapoC220Connector(_app_config())
+        app.http = Mock()
+        app.ptz = Mock()
+        with patch.object(RtspStillCapture, "_import_cv2", return_value=fake_cv2):
+            app.capture.start()
+            try:
+                self.assertTrue(old_read_started.wait(timeout=1.0))
+                app._handle_ptz_request(
+                    {"request_id": "cap_req:ptz", "operation": "move_left", "amount": "small"}
+                )
+                finish_old_read.set()
+                self.assertTrue(new_read_started.wait(timeout=1.0))
+                app._handle_capture_request({"request_id": "cap_req:capture", "timeout_ms": 500})
+                _path, payload = app.http.post.call_args.args
+                self.assertEqual(payload["request_id"], "cap_req:capture")
+                self.assertEqual(payload["result"]["error"], "rtsp_capture_timeout")
+                self.assertEqual(payload["result"]["images"], [])
+                self.assertIsNone(payload["result"]["captured_at"])
+                self.assertEqual(fake_cv2.open_count, 2)
+            finally:
+                finish_old_read.set()
+                stop_reads.set()
+                app.capture.close()
 
     def test_resident_stream_reconnects_after_read_failure(self) -> None:
         stop_reads = threading.Event()

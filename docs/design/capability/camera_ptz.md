@@ -176,6 +176,10 @@ ONVIF port は connector 実装の既定値 `2020` とする。
 connector は `camera.ptz_request` の `operation / amount` を ONVIF `ContinuousMove` と `Stop` へ変換する。
 ONVIF へ渡す pan / tilt velocity は `1.0` に固定する。
 
+`Stop` の成功後、connector はキャッシュを無効化して常駐 RTSP リーダーに再接続を要求し、`camera.ptz` の成功結果を返す。
+以降の `vision.capture` は、`Stop` 成功後に接続を開始した RTSP セッションからのフレームを採用する。
+要求期限までにフレームを取得できなければ、画像なしの撮影失敗を返す。
+
 C220 の host と camera account は OtomeKairo の `camera_source` 設定定義で保持する。
 OtomeKairo access token は API の `console_access_token` とする。
 connector は明示設定または環境変数の token を優先し、未設定の場合は同一 PC 内の `config.db` から `console_access_token` を読む。
