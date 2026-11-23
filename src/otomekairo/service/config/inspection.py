@@ -264,9 +264,8 @@ class ServiceConfigInspectionMixin:
                 memory_set_id=state["selected_memory_set_id"],
                 current_time=current_time,
             ),
-            "affect_states": self.store.list_affect_states_for_context(
+            "affect_states": self._list_current_affect_states(
                 memory_set_id=state["selected_memory_set_id"],
-                limit=6,
             ),
             "entity_registry": [
                 self._compact_entity_registry_record(record)
@@ -284,6 +283,41 @@ class ServiceConfigInspectionMixin:
             ],
             "visual_daily_summary": self._current_visual_daily_summary(state=state),
         }
+
+    def _list_current_affect_states(self, *, memory_set_id: str) -> list[dict[str, Any]]:
+        states = self.store.list_affect_states_for_context(memory_set_id=memory_set_id, limit=6)
+        targets = [
+            [ref for ref in item["target_scope_key"].split("|") if ref != "self"]
+            if item["target_scope_type"] == "relationship"
+            else [item["target_scope_key"]]
+            for item in states
+        ]
+        refs = list(dict.fromkeys(ref for target in targets for ref in target))
+        # 人物の呼び名には入力元が渡した名前を使う。
+        names = {
+            item["entity_ref"]: item["display_name"]
+            for item in self.store.get_entity_registry_records(
+                memory_set_id=memory_set_id,
+                entity_refs=[ref for ref in refs if not ref.startswith("person:voice:")],
+            )
+            if not item["entity_ref"].startswith("person:")
+            or {"interaction_api", "mcp_observed_person"}.intersection(item["payload"]["source_kinds"])
+        }
+        for ref in refs:
+            if ref.startswith("person:voice:"):
+                speaker = self.store.get_voice_speaker(ref)
+                if speaker is not None:
+                    names[ref] = speaker["display_name"]
+
+        return [
+            {
+                **item,
+                "target_display_name": "・".join(names[ref] for ref in target)
+                if target and all(ref in names for ref in target)
+                else None,
+            }
+            for item, target in zip(states, targets, strict=True)
+        ]
 
     def _compact_entity_registry_record(self, record: dict[str, Any]) -> dict[str, Any]:
         # entity registry の inspection 表示

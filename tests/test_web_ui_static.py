@@ -82,6 +82,52 @@ class WebUiHttpBoundaryTests(unittest.TestCase):
         self.assertIn("application/json", headers["Content-Type"])
         self.assertTrue(payload["ok"])
 
+    def test_web_ui_current_state_resolves_affect_targets_by_reference(self) -> None:
+        store = self.service.store
+        memory_set_id = store.read_state()["selected_memory_set_id"]
+        observed_at = "2026-11-23T18:00:00+09:00"
+        known_ref = "person:console:console-00000000-0000-4000-8000-000000000001"
+        unknown_ref = "person:console:console-00000000-0000-4000-8000-000000000002"
+        store.register_interaction_participants(
+            memory_set_id=memory_set_id,
+            participants=[{"person_ref": known_ref, "display_name": "田中さん"}],
+            observed_at=observed_at,
+            evidence_event_ids=[],
+        )
+        store.update_entity_registry_from_turn(
+            memory_set_id=memory_set_id,
+            observed_at=observed_at,
+            recall_hint={"mentioned_entities": [unknown_ref]},
+        )
+        store.persist_affect_state_updates(affect_state_updates=[
+            {
+                "affect_state_id": store.allocate_id("affect_state"),
+                "memory_set_id": memory_set_id,
+                "target_scope_type": "relationship",
+                "target_scope_key": f"self|{ref}",
+                "affect_label": "curiosity",
+                "summary_text": f"self|{ref} の関係文脈に対する curiosity",
+                "support_episode_count": 2,
+                "intensity": 0.6,
+                "confidence": 0.7,
+                "observed_at": observed_at,
+                "created_at": observed_at,
+                "updated_at": observed_at,
+            }
+            for ref in (known_ref, unknown_ref)
+        ])
+
+        status, _, body = self.request("/ui/api/inspection/current-state")
+
+        self.assertEqual(status, 200)
+        states = {
+            item["target_scope_key"]: item
+            for item in json.loads(body)["data"]["current_state"]["affect_states"]
+        }
+        self.assertEqual(states[f"self|{known_ref}"]["target_display_name"], "田中さん")
+        self.assertEqual(states[f"self|{known_ref}"]["support_episode_count"], 2)
+        self.assertIsNone(states[f"self|{unknown_ref}"]["target_display_name"])
+
     def test_web_ui_environment_settings_round_trip(self) -> None:
         path = "/ui/api/config/environment/editor-state"
         status, _, body = self.request(path)

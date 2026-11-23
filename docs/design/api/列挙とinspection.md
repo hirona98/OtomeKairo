@@ -225,6 +225,7 @@ response:
 `activity_contexts` は人物参照ごとの現在活動を配列で返す。
 `drive_states`、`autonomous_runs`、`ongoing_action`、`mood_state`、`affect_states` は、自己を構成する内部状態の確認用 snapshot である。
 `current_state.drive_states` は、現在有効な `interest / follow_through / resume_when_ready` の上位3件を返す。`interest` には対象・本文・採用した一次資料の参照・期限を含む。意味と寿命は [判断と行動](../runtime/判断と行動.md#志向状態drive_state) を正とする。
+`current_state.affect_states` は [持続感情](../runtime/感情モデル.md#affect_state) の各レコードに `target_display_name`（文字列または `null`）を付けて返す。対象参照に対応する登録済みの呼び名を使い、音声人物は現在の話者設定を参照する。関係では `self` を除く対象の呼び名を `・` で連結する。対象の呼び名を解決できない場合は `null` を返す。`support_episode_count` は直近の更新を支持した出来事の件数を表す。
 `current_state.entity_registry` は、選択中 `memory_set` の固有対象正規化を確認する compact snapshot である。
 `current_state.entity_registry` は `entity_ref / entity_type / display_name / aliases / first_seen_at / last_seen_at / confidence / salience / evidence_event_count / supporting_memory_unit_count` を返す。
 `current_state.entity_registry` は読み取り専用であり、対象の性格、好み、属性、関係本文を含めない。

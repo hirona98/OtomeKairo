@@ -910,14 +910,11 @@ function renderDashboardInner() {
   }
 
   for (const affect of (current.affect_states || []).slice(0, 4)) {
-    const scopeType = humanDisplayValue(affect.target_scope_type);
-    const scopeKey = humanDisplayValue(affect.target_scope_key);
-    const scope = [scopeType, scopeKey].filter(Boolean).join(":");
     items.push(createDashboardItem({
-      title: `感情 · ${displayValue(affect.affect_label, "affect")}`,
-      body: displayValue(affect.summary_text),
+      title: `感情 · ${affect.affect_label}`,
+      body: displayValue(affect.target_display_name, "対象名未登録"),
       meta: [
-        scope,
+        Number.isInteger(affect.support_episode_count) ? `根拠となる出来事 ${affect.support_episode_count} 件` : "",
         `更新 ${formatDateTime(affect.updated_at || affect.observed_at)}`,
       ].filter(Boolean).join(" · "),
     }));
