@@ -123,6 +123,7 @@ def _log_completion_metrics(
     # prompt、本文、接続設定、provider 固有の payload はログへ渡さない。
     usage = _response_field(response, "usage")
     details = _response_field(usage, "completion_tokens_details")
+    prompt_details = _response_field(usage, "prompt_tokens_details")
     schema = response_format.get("json_schema") if response_format is not None else None
     choices = _response_field(response, "choices")
     choice = choices[0] if isinstance(choices, list) and choices else None
@@ -142,6 +143,8 @@ def _log_completion_metrics(
         metrics[key] = value if type(value) is int and value >= 0 else None
     reasoning_tokens = _response_field(details, "reasoning_tokens")
     metrics["reasoning_tokens"] = reasoning_tokens if type(reasoning_tokens) is int and reasoning_tokens >= 0 else None
+    cached_tokens = _response_field(prompt_details, "cached_tokens")
+    metrics["cached_tokens"] = cached_tokens if type(cached_tokens) is int and cached_tokens >= 0 else None
     failed = finish_reason in {"length", "content_filter", "error"} or native_finish_reason == "error"
     debug_log(
         "LLM",

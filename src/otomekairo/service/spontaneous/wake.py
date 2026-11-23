@@ -224,6 +224,33 @@ class ServiceSpontaneousWakeMixin:
                 )
 
                 # 成功
+                wake_delivered = False
+
+                def deliver_wake_speech(response_payload: dict[str, Any]) -> None:
+                    nonlocal wake_delivered
+                    if wake_delivered:
+                        return
+                    wake_delivered = True
+                    self._broadcast_system_notice(response_payload.get("system_notice"))
+                    self._record_wake_outcome(
+                        current_time=started_at,
+                        decision=pipeline["decision"],
+                        selected_candidate=selected_candidate,
+                        client_context=client_context,
+                    )
+                    audio_delivery = self._emit_wake_assistant_message_event(
+                        cycle_id=cycle_id,
+                        trigger_kind=trigger_kind,
+                        client_context=client_context,
+                        interaction_context=interaction_context,
+                        pipeline=pipeline,
+                    )
+                    if (
+                        isinstance(audio_delivery, dict)
+                        and isinstance(response_payload.get("speech"), dict)
+                    ):
+                        response_payload["speech"]["audio_delivery"] = audio_delivery
+
                 response = self._complete_input_success(
                     is_api_request=wake_message is not None,
                     cycle_id=cycle_id,
@@ -245,28 +272,10 @@ class ServiceSpontaneousWakeMixin:
                     ),
                     pending_intent_selection=pending_intent_selection,
                     observation_summary=observation_summary,
+                    on_speech_persisted=deliver_wake_speech,
                 )
-                self._broadcast_system_notice(response.get("system_notice"))
-
-                # 発話後処理
-                self._record_wake_outcome(
-                    current_time=started_at,
-                    decision=pipeline["decision"],
-                    selected_candidate=selected_candidate,
-                    client_context=client_context,
-                )
-                audio_delivery = self._emit_wake_assistant_message_event(
-                    cycle_id=cycle_id,
-                    trigger_kind=trigger_kind,
-                    client_context=client_context,
-                    interaction_context=interaction_context,
-                    pipeline=pipeline,
-                )
-                if (
-                    isinstance(audio_delivery, dict)
-                    and isinstance(response.get("speech"), dict)
-                ):
-                    response["speech"]["audio_delivery"] = audio_delivery
+                if not wake_delivered:
+                    deliver_wake_speech(response)
                 debug_log(
                     "Wake",
                     f"{self._short_cycle_id(cycle_id)} done result={response['result_kind']}",

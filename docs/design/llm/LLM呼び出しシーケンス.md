@@ -22,7 +22,7 @@
 
 入口は `handle_conversation()`。発話を選ぶ通常成功経路を基本とし、別の行動を選んだ場合の接続位置も示す。
 **世界状態・活動状態は行動判断前に保存し、会話イベントは判断後、エピソード・長期記憶は記憶の解釈とコード側の検証後に保存する。**
-この同期処理と後処理ジョブの保存を終えてから、サイクル結果を返す。
+発話のリアルタイム配信（EventStream・TTS）はサイクル保存の直後に開始し、同期の記憶統合と後処理ジョブの保存を終えてからサイクル結果を返す。
 
 ```mermaid
 sequenceDiagram
@@ -54,55 +54,61 @@ sequenceDiagram
     end
 
     Note over C,D: 1. 観測取得・資料と最新センサー報告のsnapshot確定
-    C->>L: 会話・元画像・測定値を統合解釈（input_interpretation）
-    L-->>C: 想起方針・回答根拠契約・観測説明と変化
-    C->>D: 視覚記録・sensor eventを一取引で保存
-    Note over C,D: 現在状態の取得時には、期限切れの失効も DB に反映する
-    opt 空でない人物発話がある
-        C->>L: 世界状態に使う本人報告を選別<br>（world_state_source_selection）
-        L-->>C: 更新根拠となる報告
-    end
-    opt 観測要約・能力結果・状態更新の根拠のいずれかがある
-        C->>L: 世界状態を生成<br>（world_state）
-        L-->>C: 状態候補と根拠判定
-        C->>D: 世界状態の更新・置換・失効を保存（world_states）
-        D-->>C: 保存完了
-    end
-    opt 活動状態の生成対象がある
-        C->>L: 活動状態を生成<br>（activity_state）
-        L-->>C: 活動候補と根拠判定
-        C->>D: 活動状態の更新・失効を保存（activity_states）
-        D-->>C: 保存完了
+    par 観測取得と入力解釈
+        C->>L: 会話・元画像・測定値を統合解釈（input_interpretation）
+        L-->>C: 想起方針・回答根拠契約・観測説明と変化
+        C->>D: 視覚記録・sensor eventを一取引で保存
+    and 空でない人物発話がある場合の先読み
+        opt 空でない人物発話がある
+            C->>L: 世界状態に使う本人報告を選別<br>（world_state_source_selection）
+            L-->>C: 更新根拠となる報告
+        end
     end
 
-    Note over C,D: 2. 想起と回答根拠の取得
-    C->>D: 記憶・エピソード候補を参照
-    D-->>C: 想起候補
-    opt 関連検索のクエリがある
-        C->>D: 過去の視覚記録と索引の状態を参照
-        D-->>C: 埋め込みが不足・変更された記録
-        loop 検索クエリと視覚索引の不足・変更分をまとめたバッチごと
-            C->>E: 検索クエリ・過去の視覚記録を埋め込み
-            E-->>C: 各入力のベクトル
-            opt バッチに索引更新対象がある
-                C->>D: 視覚記録のベクトル索引を保存<br>（visual_observation_vector_entries など）
-                D-->>C: 保存完了
-            end
+    Note over C,D: 2. 状態更新と想起・回答根拠取得（並行実行）
+    par 世界状態・活動状態の更新
+        Note over C,D: 現在状態の取得時には、期限切れの失効も DB に反映する
+        opt 観測要約・能力結果・状態更新の根拠のいずれかがある
+            C->>L: 世界状態を生成<br>（world_state）
+            L-->>C: 状態候補と根拠判定
+            C->>D: 世界状態の更新・置換・失効を保存（world_states）
+            D-->>C: 保存完了
         end
-        C->>D: 記憶・エピソード・過去の視覚記録を意味検索
-        D-->>C: 関連する想起候補
+        opt 活動状態の生成対象がある
+            C->>L: 活動状態を生成<br>（activity_state）
+            L-->>C: 活動候補と根拠判定
+            C->>D: 活動状態の更新・失効を保存（activity_states）
+            D-->>C: 保存完了
+        end
+    and 想起と回答根拠の取得
+        C->>D: 記憶・エピソード候補を参照
+        D-->>C: 想起候補
+        opt 関連検索のクエリがある
+            C->>D: 過去の視覚記録と索引の状態を参照
+            D-->>C: 埋め込みが不足・変更された記録
+            loop 検索クエリと視覚索引の不足・変更分をまとめたバッチごと
+                C->>E: 検索クエリ・過去の視覚記録を埋め込み
+                E-->>C: 各入力のベクトル
+                opt バッチに索引更新対象がある
+                    C->>D: 視覚記録のベクトル索引を保存<br>（visual_observation_vector_entries など）
+                    D-->>C: 保存完了
+                end
+            end
+            C->>D: 記憶・エピソード・過去の視覚記録を意味検索
+            D-->>C: 関連する想起候補
+        end
+        C->>D: 関係索引・同じ対象の記憶・記憶間リンクを参照
+        D-->>C: 追加候補と支持・矛盾・由来
+        opt 想起候補または競合がある
+            C->>L: 想起候補と採用順を選別<br>（recall_pack_selection）
+            L-->>C: 採用する記憶・エピソード
+        end
+        opt 根拠イベントの参照を確認・修復する
+            C->>D: 根拠を取得し、欠損参照の修復と監査を保存
+            D-->>C: 根拠と修復結果（更新があれば保存完了）
+        end
+        Note over C,D: 原文・日時・視覚記録など必要な根拠を集め、回答根拠を解決
     end
-    C->>D: 関係索引・同じ対象の記憶・記憶間リンクを参照
-    D-->>C: 追加候補と支持・矛盾・由来
-    opt 想起候補または競合がある
-        C->>L: 想起候補と採用順を選別<br>（recall_pack_selection）
-        L-->>C: 採用する記憶・エピソード
-    end
-    opt 根拠イベントの参照を確認・修復する
-        C->>D: 根拠を取得し、欠損参照の修復と監査を保存
-        D-->>C: 根拠と修復結果（更新があれば保存完了）
-    end
-    Note over C,D: 原文・日時・視覚記録など必要な根拠を集め、回答根拠を解決
 
     Note over C,D: 3. 更新済み状態と想起から判断材料を組み立てる
     opt Skill 一覧がある
@@ -128,6 +134,9 @@ sequenceDiagram
     C->>D: 入出力イベント・検索履歴・サイクル要約・追跡情報を保存
     D-->>C: 保存完了（events・retrieval_runs・cycle_summaries<br>・cycle_traces（観測記録は前段で確定済み））
     Note over C,D: 会話参加者の登録も、この区間で別途保存<br>（entity_registry・entity_aliases）
+    opt 発話する場合
+        Note over C,D: EventStream への発話配信と音声合成（TTS）をここで開始
+    end
 
     Note over C,D: 5. 同期の記憶統合（consolidate_turn）
     C->>L: 保存する経験・記憶・感情・志向・訂正を解釈<br>（memory_interpretation）
@@ -257,7 +266,7 @@ sequenceDiagram
     opt 定期思考の観測が有効
         Note over C,D: 有効な画像を取得し、資料・最新sensorをsnapshotへまとめる
     end
-    Note over C,D: 図 1 の統合入力解釈・観測保存・状態更新を一度実行
+    Note over C,D: 図 1 の統合入力解釈・観測保存・状態更新を一度実行<br>（background_thinking 中に前景サイクルが待機に入った場合は段階境界で協調中断）
     opt 選択済み候補・直接の入口がなく、入口審査の材料がある
         C->>L: 自律判断へ進む入口を審査<br>（initiative_entry_check）
         L-->>C: 入口判定
@@ -265,24 +274,27 @@ sequenceDiagram
     alt 判断へ進む
         Note over C,D: 保持済みの入力解釈結果で想起・Skill 選別へ進む
         alt 自身の活動を分離して比較する
-            Note over C,D: 隔離した活動用入力でも<br>図 1 の入力解釈・想起・Skill 選別を実行
-            C->>L: 自身の活動を判断<br>（decision:self_activity）
-            L-->>C: 自身の活動の判断
-            opt 自律作業を選んだ
-                C->>L: 目的と主根拠の整合を審査<br>（autonomous_activity_alignment_review）
-                L-->>C: allow または reject
-                opt 不整合のため1回だけ再判断する
-                    C->>L: 審査理由を添えて自身の活動を再判断<br>（decision:self_activity）
-                    L-->>C: 再判断結果
-                    opt 再び自律作業を選んだ
-                        C->>L: 整合を再審査<br>（autonomous_activity_alignment_review）
-                        L-->>C: allow または reject
+            par 自身の活動（隔離入力で実行）
+                Note over C,D: 隔離した活動用入力で<br>図 1 の入力解釈・想起・Skill 選別を実行
+                C->>L: 自身の活動を判断<br>（decision:self_activity）
+                L-->>C: 自身の活動の判断
+                opt 自律作業を選んだ
+                    C->>L: 目的と主根拠の整合を審査<br>（autonomous_activity_alignment_review）
+                    L-->>C: allow または reject
+                    opt 不整合のため1回だけ再判断する
+                        C->>L: 審査理由を添えて自身の活動を再判断<br>（decision:self_activity）
+                        L-->>C: 再判断結果
+                        opt 再び自律作業を選んだ
+                            C->>L: 整合を再審査<br>（autonomous_activity_alignment_review）
+                            L-->>C: allow または reject
+                        end
                     end
                 end
+            and 対人発話（周辺環境込みで並行実行）
+                C->>L: 対人発話を判断<br>（decision:outward_speech）
+                L-->>C: 対人判断と、発話する場合の最終本文
             end
-            Note over C,D: 整合審査を通過した判断、または審査対象外の判断で次へ進む
-            C->>L: 対人発話を判断<br>（decision:outward_speech）
-            L-->>C: 対人判断と、発話する場合の最終本文
+            Note over C,D: 両系統の完了と整合審査の通過を確認して次へ進む
         else 共通の判断を使う
             C->>L: 行動・最終本文を生成<br>（decision）
             L-->>C: 判断と発話本文
@@ -295,7 +307,7 @@ sequenceDiagram
     Note over C,D: サイクル結果を返却・配送
 ```
 
-再判断後も整合審査に通らなければ、対人判断へ進まず明示失敗とする。
+再判断後も整合審査に通らなければ、対人判断を採用せず明示失敗とする。
 非会話サイクルの記憶統合の実行条件は [記憶更新と再整理](../memory/記憶更新と再整理.md) を正とする。
 
 実装: [起床サイクル](../../../src/otomekairo/service/spontaneous/wake.py)、[入口判定](../../../src/otomekairo/service/input/wake_pipeline.py)、[分離判断](../../../src/otomekairo/service/input/decision_comparison.py)。

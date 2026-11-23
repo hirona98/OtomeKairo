@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -446,3 +447,55 @@ class WakeObservationSourceReadyTests(unittest.TestCase):
             },
         )
         self.assertTrue(self.service._background_thinking_nudge.is_set())
+
+    def test_parallel_wake_observations_preserve_definition_order_and_isolate_failures(self) -> None:
+        state = _interval_state(
+            camera_sources={
+                "vision_source:対面カメラ": {
+                    "vision_source_id": "vision_source:対面カメラ",
+                    "enabled": True,
+                }
+            }
+        )
+        self._register_source(
+            vision_source_id="vision_source:console-x:desktop",
+            kind="desktop",
+            client_id="console-x",
+        )
+        self._register_source(
+            vision_source_id="vision_source:対面カメラ",
+            kind="camera",
+            client_id="tapo-c220",
+        )
+        barrier = threading.Barrier(2, timeout=2.0)
+
+        def observe(**kwargs):
+            observation = kwargs["observation"]
+            source_id = observation["input"]["vision_source_id"]
+            barrier.wait()
+            if source_id == "vision_source:console-x:desktop":
+                return {
+                    "observation_id": observation["observation_id"],
+                    "vision_source_id": source_id,
+                    "status": "failed",
+                    "failure_code": "capture_timeout",
+                    "reason_summary": "デスクトップ取得がタイムアウトした。",
+                }
+            return {
+                "observation_id": observation["observation_id"],
+                "vision_source_id": source_id,
+                "status": "succeeded",
+                "visual_summary_text": "部屋が見える。",
+                "image_count": 0,
+            }
+
+        with patch.object(self.service, "_run_wake_policy_observation", side_effect=observe):
+            context = self._run_periodic_observations(state)
+
+        results = context["wake_observations"]
+        self.assertEqual(
+            [item["vision_source_id"] for item in results],
+            ["vision_source:console-x:desktop", "vision_source:対面カメラ"],
+        )
+        self.assertEqual(results[0]["status"], "failed")
+        self.assertEqual(results[1]["status"], "succeeded")

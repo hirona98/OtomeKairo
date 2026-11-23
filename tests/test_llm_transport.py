@@ -132,6 +132,7 @@ class LLMTransportTests(unittest.TestCase):
                     "choices": [{"message": {"content": "private-response"}, "finish_reason": "length"}],
                     "usage": {
                         "prompt_tokens": 100,
+                        "prompt_tokens_details": {"cached_tokens": 80},
                         "completion_tokens": 32000,
                         "total_tokens": 32100,
                         "completion_tokens_details": {"reasoning_tokens": 31990},
@@ -143,6 +144,7 @@ class LLMTransportTests(unittest.TestCase):
                         choices=[SimpleNamespace(**response["choices"][0])],
                         usage=SimpleNamespace(**{
                             **response["usage"],
+                            "prompt_tokens_details": SimpleNamespace(cached_tokens=80),
                             "completion_tokens_details": SimpleNamespace(reasoning_tokens=31990),
                         }),
                     )
@@ -164,6 +166,7 @@ class LLMTransportTests(unittest.TestCase):
                 self.assertEqual(metrics["completion_tokens"], 32000)
                 self.assertEqual(metrics["reasoning_tokens"], 31990)
                 self.assertEqual(metrics["prompt_tokens"], 100)
+                self.assertEqual(metrics["cached_tokens"], 80)
                 self.assertEqual(metrics["total_tokens"], 32100)
                 self.assertEqual(metrics["max_output_tokens"], 32000)
                 self.assertEqual(metrics["elapsed_ms"], 250)
@@ -178,7 +181,7 @@ class LLMTransportTests(unittest.TestCase):
         ):
             self.assertEqual(complete_text(model_config={"model": "test"}, messages=[]), "ok")
         metrics = json.loads(log.call_args.args[1].removeprefix("completion_metrics "))
-        for key in ("prompt_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
+        for key in ("prompt_tokens", "cached_tokens", "completion_tokens", "reasoning_tokens", "total_tokens"):
             self.assertIsNone(metrics[key])
         self.assertEqual(log.call_args.kwargs["level"], "INFO")
 

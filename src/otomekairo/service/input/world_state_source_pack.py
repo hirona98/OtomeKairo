@@ -44,6 +44,7 @@ class ServiceInputWorldStateSourcePackMixin:
         capability_request_summary: dict[str, Any] | None,
         persona_context: Any,
         current_person_ref: str | None,
+        prefetched_reported_states_future: Any | None = None,
     ) -> tuple[WorldStateTrace, list[dict[str, Any]]]:
         previous_foreground_world_state = (
             self._summarize_foreground_world_states(
@@ -79,11 +80,14 @@ class ServiceInputWorldStateSourcePackMixin:
                 current_person_ref=current_person_ref,
             )
             if trigger_kind == "user_message" and input_text.strip():
-                reports = self.llm.generate_world_state_source_selection(
-                    model_config=state["model_presets"][state["selected_model_preset_id"]],
-                    persona_context=persona_context,
-                    input_text=input_text,
-                )["reported_states"]
+                if prefetched_reported_states_future is not None:
+                    reports = prefetched_reported_states_future.result()["reported_states"]
+                else:
+                    reports = self.llm.generate_world_state_source_selection(
+                        model_config=state["model_presets"][state["selected_model_preset_id"]],
+                        persona_context=persona_context,
+                        input_text=input_text,
+                    )["reported_states"]
                 source_pack.state_sources = tuple(self._build_world_state_source_candidates(
                     source_pack=source_pack, reported_states=reports,
                 ))

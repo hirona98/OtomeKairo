@@ -75,10 +75,14 @@ class ConversationObservationTests(unittest.TestCase):
             for turn in range(2):
                 with self.subTest(mode=mode, turn=turn):
                     order, captured = self._conversation()
-                    self.assertEqual(order, ["vision_source:desktop", "vision_source:camera", "pipeline"])
+                    self.assertEqual(set(order[:2]), {"vision_source:desktop", "vision_source:camera"})
+                    self.assertEqual(order[2], "pipeline")
                     self.assertEqual(captured["input_text"], self.payload["text"])
                     self.assertEqual(captured["trigger_kind"], "user_message")
-                    self.assertEqual(len(captured["client_context"]["wake_observations"]), 2)
+                    self.assertEqual(
+                        [item["vision_source_id"] for item in captured["client_context"]["wake_observations"]],
+                        ["vision_source:desktop", "vision_source:camera"],
+                    )
 
     def test_desktop_skip_matches_off_while_camera_remains(self) -> None:
         for reason in ("excluded_window_title", "idle"):

@@ -98,6 +98,15 @@ class ServiceInputWakePipelineMixin:
             }
             debug_log("Wake", f"{cycle_label} suppress outward speech user_response_changed")
 
+        if self._background_thinking_preempted(trigger_kind):
+            return self._preempted_background_thinking_pipeline(
+                state=state,
+                started_at=started_at,
+                input_text=input_text,
+                client_context=client_context,
+                cycle_label=cycle_label,
+            )
+
         current_input = self._build_current_input(
             input_text=input_text, trigger_kind=trigger_kind, interaction_context=interaction_context,
             capability_request_summary=None, is_api_request=wake_message is not None,
@@ -106,12 +115,37 @@ class ServiceInputWakePipelineMixin:
             state=state, acquisition=acquisition, current_input=current_input, recent_turns=recent_turns,
             client_context=client_context, cycle_id=cycle_id,
         )
+        if self._background_thinking_preempted(trigger_kind):
+            return self._preempted_background_thinking_pipeline(
+                state=state,
+                started_at=started_at,
+                input_text=input_text,
+                client_context=client_context,
+                cycle_label=cycle_label,
+                observations=observations,
+                input_interpretation=input_interpretation,
+                observation_summary=observation_summary,
+                trigger_kind=trigger_kind,
+            )
         precomputed_states = self._refresh_observation_states(
             state=state, started_at=started_at, input_text=input_text, current_input=current_input,
             recent_turns=recent_turns, trigger_kind=trigger_kind, client_context=client_context,
             cycle_id=cycle_id, selected_candidate=selected_candidate, observation_summary=observation_summary,
             capability_request_summary=None, cycle_label=cycle_label,
         )
+        if self._background_thinking_preempted(trigger_kind):
+            return self._preempted_background_thinking_pipeline(
+                state=state,
+                started_at=started_at,
+                input_text=input_text,
+                client_context=client_context,
+                cycle_label=cycle_label,
+                observations=observations,
+                input_interpretation=input_interpretation,
+                precomputed_states=precomputed_states,
+                observation_summary=observation_summary,
+                trigger_kind=trigger_kind,
+            )
         # 候補
         if selected_candidate is None and wake_message is None:
             client_context = self._run_autonomous_initiative_entry_check(
@@ -169,6 +203,19 @@ class ServiceInputWakePipelineMixin:
                     input_text,
                     client_context,
                 )
+            if self._background_thinking_preempted(trigger_kind):
+                return self._preempted_background_thinking_pipeline(
+                    state=state,
+                    started_at=started_at,
+                    input_text=input_text,
+                    client_context=client_context,
+                    cycle_label=cycle_label,
+                    observations=observations,
+                    input_interpretation=input_interpretation,
+                    precomputed_states=precomputed_states,
+                    observation_summary=observation_summary,
+                    trigger_kind=trigger_kind,
+                )
             self._consume_background_thinking_interval(
                 trigger_kind=trigger_kind,
                 current_time=started_at,
@@ -203,6 +250,19 @@ class ServiceInputWakePipelineMixin:
                     client_context,
                 )
 
+            if self._background_thinking_preempted(trigger_kind):
+                return self._preempted_background_thinking_pipeline(
+                    state=state,
+                    started_at=started_at,
+                    input_text=input_text,
+                    client_context=client_context,
+                    cycle_label=cycle_label,
+                    observations=observations,
+                    input_interpretation=input_interpretation,
+                    precomputed_states=precomputed_states,
+                    observation_summary=observation_summary,
+                    trigger_kind=trigger_kind,
+                )
             self._consume_background_thinking_interval(
                 trigger_kind=trigger_kind,
                 current_time=started_at,
@@ -228,6 +288,54 @@ class ServiceInputWakePipelineMixin:
             reference_context=reference_context,
             is_api_request=wake_message is not None,
         )
+        return pipeline, input_text, client_context
+
+    def _background_thinking_preempted(self, trigger_kind: str) -> bool:
+        coordinator = getattr(self, "_cycle_coordinator", None)
+        return (
+            trigger_kind == "background_thinking"
+            and coordinator is not None
+            and coordinator.has_foreground_waiters()
+        )
+
+    def _preempted_background_thinking_pipeline(
+        self,
+        *,
+        state: dict[str, Any],
+        started_at: str,
+        input_text: str,
+        client_context: dict[str, Any],
+        cycle_label: str,
+        observations: Any = None,
+        input_interpretation: dict[str, Any] | None = None,
+        precomputed_states: tuple | None = None,
+        observation_summary: dict[str, Any] | None = None,
+        trigger_kind: str = "background_thinking",
+    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+        reason_summary = "ユーザー入力が待機しているため定期思考を中断した。"
+        debug_log("Wake", f"{cycle_label} preempted foreground_waiter")
+        if observations is not None and input_interpretation is not None and precomputed_states is not None:
+            pipeline = self._observation_noop_pipeline(
+                observations=observations,
+                input_interpretation=input_interpretation,
+                precomputed_states=precomputed_states,
+                client_context=client_context,
+                observation_summary=observation_summary,
+                trigger_kind=trigger_kind,
+                state=state,
+                started_at=started_at,
+                reason_summary=reason_summary,
+            )
+        else:
+            pipeline = self._noop_pipeline(
+                state=state,
+                started_at=started_at,
+                reason_summary=reason_summary,
+            )
+            if observations is not None:
+                pipeline["observation_snapshot"] = observations.to_trace_payload()
+            if isinstance(input_interpretation, dict) and isinstance(input_interpretation.get("recall_hint"), dict):
+                pipeline["recall_hint"] = input_interpretation["recall_hint"]
         return pipeline, input_text, client_context
 
     def _background_thinking_should_proceed(

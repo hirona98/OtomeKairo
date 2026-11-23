@@ -1,4 +1,5 @@
 from __future__ import annotations
+from collections.abc import Callable
 from typing import Any
 
 from otomekairo.llm.contexts import InitiativeContext
@@ -29,6 +30,7 @@ class ServiceInputTracePersistMixin:
         capability_request_summary: dict[str, Any] | None = None,
         ongoing_action_transition_summary: dict[str, Any] | None = None,
         is_api_request: bool = False,
+        on_speech_persisted: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         # 結果選択
         decision = pipeline["decision"]
@@ -125,6 +127,35 @@ class ServiceInputTracePersistMixin:
             pending_intent_selection=pending_intent_selection,
         )
 
+        if speech_payload is not None:
+            self._record_observation_speech(memory_set_id=state["selected_memory_set_id"],
+                client_context=client_context, speech_text=speech_payload["speech_text"], spoken_at=finished_at,
+                decision=decision, current_visual_observations=pipeline.get("current_visual_observations"))
+
+        response_payload: dict[str, Any] = {
+            "cycle_id": cycle_id,
+            "interaction_ref": interaction_context.interaction_ref if interaction_context is not None else None,
+            "recipient_person_refs": (
+                list(interaction_context.participant_refs)
+                if interaction_context is not None
+                else []
+            ),
+            "result_kind": result_kind,
+            "speech": {
+                "text": speech_payload["speech_text"],
+                "persona_id": pipeline["persona_id"],
+                "persona_display_name": pipeline["persona_display_name"],
+            } if speech_payload else None,
+            "capability_request": followup_capability_request_summary,
+            "autonomous_run": pipeline.get("autonomous_run_summary")
+            if isinstance(pipeline.get("autonomous_run_summary"), dict)
+            else None,
+            "system_notice": system_notice,
+        }
+        # サイクル記録が永続化済みなので、記憶統合 LLM を待たずに発話配信・TTS 合成を先行開始する。
+        if on_speech_persisted is not None:
+            on_speech_persisted(response_payload)
+
         # memory trace更新
         memory_trace: dict[str, Any] | None = None
         if consolidate_memory:
@@ -163,30 +194,7 @@ class ServiceInputTracePersistMixin:
             )
 
         # 応答
-        if speech_payload is not None:
-            self._record_observation_speech(memory_set_id=state["selected_memory_set_id"],
-                client_context=client_context, speech_text=speech_payload["speech_text"], spoken_at=finished_at,
-                decision=decision, current_visual_observations=pipeline.get("current_visual_observations"))
-        return {
-            "cycle_id": cycle_id,
-            "interaction_ref": interaction_context.interaction_ref if interaction_context is not None else None,
-            "recipient_person_refs": (
-                list(interaction_context.participant_refs)
-                if interaction_context is not None
-                else []
-            ),
-            "result_kind": result_kind,
-            "speech": {
-                "text": speech_payload["speech_text"],
-                "persona_id": pipeline["persona_id"],
-                "persona_display_name": pipeline["persona_display_name"],
-            } if speech_payload else None,
-            "capability_request": followup_capability_request_summary,
-            "autonomous_run": pipeline.get("autonomous_run_summary")
-            if isinstance(pipeline.get("autonomous_run_summary"), dict)
-            else None,
-            "system_notice": system_notice,
-        }
+        return response_payload
 
     def _persist_cycle_success(
         self,

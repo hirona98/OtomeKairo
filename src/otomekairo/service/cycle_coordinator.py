@@ -43,6 +43,10 @@ class CycleCoordinator:
             self._active = False
             self._condition.notify_all()
 
+    def has_foreground_waiters(self) -> bool:
+        with self._condition:
+            return self._foreground_waiters > 0
+
     def snapshot(self) -> dict[str, int | bool]:
         with self._condition:
             return {

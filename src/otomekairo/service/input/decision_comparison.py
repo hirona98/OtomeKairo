@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
 
@@ -40,11 +41,10 @@ class ServiceInputDecisionComparisonMixin:
             or _initiative_has_self_activity(initiative_context)
         )
 
-    def _run_separated_activity_decisions(
+    def _run_self_activity_decision_branch(
         self,
         **kwargs: Any,
-    ) -> dict[str, Any]:
-        cycle_label = str(kwargs.get("cycle_label") or "")
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         self_context = self._build_self_activity_decision_context(**kwargs)
         self_decision = self.llm.generate_decision(
             model_config=kwargs["model_config"],
@@ -90,12 +90,36 @@ class ServiceInputDecisionComparisonMixin:
                     })
                     if review["outcome"] == "reject":
                         raise LLMError("自身の活動の再判断も目的と主根拠の整合審査に通らなかった。")
+        return self_decision, alignment_reviews
+
+    def _run_outward_speech_decision_branch(
+        self,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
         outward_context = self._build_outward_speech_decision_context(**kwargs)
-        outward_decision = self.llm.generate_decision(
+        return self.llm.generate_decision(
             model_config=kwargs["model_config"],
             persona_context=kwargs["persona_context"],
             context=outward_context,
         )
+
+    def _run_separated_activity_decisions(
+        self,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        cycle_label = str(kwargs.get("cycle_label") or "")
+        # 自身の活動と外向き発話は隔離された独立文脈のため並列比較する。
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="otomekairo-decision") as executor:
+            self_future = executor.submit(self._run_self_activity_decision_branch, **kwargs)
+            outward_future = executor.submit(self._run_outward_speech_decision_branch, **kwargs)
+            try:
+                self_decision, alignment_reviews = self_future.result()
+            finally:
+                try:
+                    outward_decision = outward_future.result()
+                except Exception:
+                    if self_future.exception() is None:
+                        raise
         composed = self._compose_separated_decisions(
             self_decision=self_decision,
             outward_decision=outward_decision,

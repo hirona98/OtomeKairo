@@ -170,6 +170,7 @@ class DecisionContractTests(unittest.TestCase):
         for scope in ("self_activity", "outward_speech"):
             cases.append((scope, None, _initiative_context("autonomous"), (scope,)))
 
+        system_prompts_by_scope: dict[str, str] = {}
         for scope, workspace, initiative, targets in cases:
             with self.subTest(scope=scope, workspace=workspace, initiative=initiative):
                 context = replace(_decision_context([]), comparison_scope=scope,
@@ -191,7 +192,20 @@ class DecisionContractTests(unittest.TestCase):
                 stances = request["response_format"]["json_schema"]["schema"]["properties"]["target_stances"]
                 self.assertEqual(stances["minItems"], len(targets))
                 expected = f"今回の文脈で必須の target_stances.target は {json.dumps(list(targets))} です。"
-                self.assertIn(expected, request["messages"][0]["content"])
+                # system prompt は Prompt Caching 維持のため静的のままにし、必須対象は INTERNAL_CONTEXT の trigger_policy へ置く。
+                self.assertNotIn(expected, request["messages"][0]["content"])
+                if scope in system_prompts_by_scope:
+                    self.assertEqual(request["messages"][0]["content"], system_prompts_by_scope[scope])
+                else:
+                    system_prompts_by_scope[scope] = request["messages"][0]["content"]
+                internal_block = next(
+                    message["content"]
+                    for message in request["messages"]
+                    if message["role"] == "user"
+                    and message["content"].startswith("<<<OTOMEKAIRO_INTERNAL_CONTEXT>>>")
+                )
+                internal_payload = json.loads(internal_block.splitlines()[1])
+                self.assertTrue(any(expected in item for item in internal_payload.get("trigger_policy", [])))
 
     def test_missing_context_target_repairs_with_same_schema_and_required_targets(self) -> None:
         context = replace(_decision_context([]), initiative_context=_initiative_context("autonomous"))
@@ -212,7 +226,13 @@ class DecisionContractTests(unittest.TestCase):
         self.assertEqual(first["response_format"], second["response_format"])
         self.assertEqual(first["response_format"]["json_schema"]["schema"]["properties"]["target_stances"]["minItems"], 2)
         expected = '今回の文脈で必須の target_stances.target は ["outward_speech", "self_activity"] です。'
-        self.assertIn(expected, first["messages"][0]["content"])
+        first_internal = next(
+            message["content"]
+            for message in first["messages"]
+            if message["role"] == "user"
+            and message["content"].startswith("<<<OTOMEKAIRO_INTERNAL_CONTEXT>>>")
+        )
+        self.assertTrue(any(expected in item for item in json.loads(first_internal.splitlines()[1]).get("trigger_policy", [])))
         self.assertIn(expected, second["messages"][-1]["content"])
         self.assertIn("missing=self_activity", second["messages"][-1]["content"])
 

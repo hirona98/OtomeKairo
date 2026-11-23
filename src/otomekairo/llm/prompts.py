@@ -447,7 +447,6 @@ def build_decision_messages(
         comparison_scope=context.comparison_scope,
     )
     system_prompt = _build_decision_system_prompt(comparison_scope=context.comparison_scope)
-    system_prompt += "\n" + _decision_required_targets_instruction(required_targets)
     messages = [
         {
             "role": "system",
@@ -493,6 +492,7 @@ def build_decision_messages(
                 pre_send_check_feedback=context.pre_send_check_feedback,
                 activity_alignment_feedback=context.activity_alignment_feedback,
                 comparison_scope=context.comparison_scope,
+                required_targets=required_targets,
             ),
         },
         {
@@ -1689,6 +1689,7 @@ def _build_decision_context_prompt(
     activity_alignment_feedback: dict[str, Any] | None = None,
     comparison_scope: str = "full",
     recent_interactions: list[dict[str, Any]] | None = None,
+    required_targets: tuple[str, ...] | None = None,
 ) -> str:
     persona_payload = persona_context.to_prompt_payload()
     if comparison_scope == "self_activity":
@@ -1727,6 +1728,11 @@ def _build_decision_context_prompt(
         comparison_scope=comparison_scope,
         is_api_request=is_api_request,
     )
+    if required_targets is not None:
+        trigger_policy = [
+            _decision_required_targets_instruction(required_targets).strip(),
+            *trigger_policy,
+        ]
     if trigger_policy:
         payload["trigger_policy"] = trigger_policy
     if pre_send_check_feedback is not None:

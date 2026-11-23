@@ -1311,6 +1311,32 @@ class AudioRuntime:
         if matched_wake_word is not None:
             client_context["matched_wake_word"] = matched_wake_word
         state = self._service.store.read_state()
+        delivered_speech = False
+
+        def deliver_speech(response_payload: dict[str, Any]) -> None:
+            nonlocal delivered_speech
+            if delivered_speech:
+                return
+            delivered_speech = True
+            if not item.explicit_input:
+                with self._lock:
+                    if self._item_is_current_locked(item):
+                        self._activate_normal_input_locked()
+            speech = response_payload.get("speech")
+            if isinstance(speech, dict) and isinstance(speech.get("text"), str):
+                _, audio_delivery = self._service._emit_assistant_message_with_audio(
+                    event_data={
+                        "cycle_id": response_payload.get("cycle_id"),
+                        "source_kind": "conversation",
+                        "persona_id": speech.get("persona_id"),
+                        "persona_display_name": speech.get("persona_display_name"),
+                        "interaction_ref": interaction_ref,
+                        "recipient_person_refs": [person_ref],
+                    },
+                    speech_text=speech["text"],
+                )
+                speech["audio_delivery"] = audio_delivery
+
         response = self._service.handle_conversation(
             state.get("console_access_token"),
             {
@@ -1329,25 +1355,10 @@ class AudioRuntime:
                 },
             },
             defer_audio_delivery=True,
+            on_speech_ready=deliver_speech,
         )
-        if not item.explicit_input:
-            with self._lock:
-                if self._item_is_current_locked(item):
-                    self._activate_normal_input_locked()
-        speech = response.get("speech")
-        if isinstance(speech, dict) and isinstance(speech.get("text"), str):
-            _, audio_delivery = self._service._emit_assistant_message_with_audio(
-                event_data={
-                    "cycle_id": response.get("cycle_id"),
-                    "source_kind": "conversation",
-                    "persona_id": speech.get("persona_id"),
-                    "persona_display_name": speech.get("persona_display_name"),
-                    "interaction_ref": interaction_ref,
-                    "recipient_person_refs": [person_ref],
-                },
-                speech_text=speech["text"],
-            )
-            speech["audio_delivery"] = audio_delivery
+        if not delivered_speech:
+            deliver_speech(response)
         with self._lock:
             if self._item_is_current_locked(item):
                 self._last_utterance_result = {

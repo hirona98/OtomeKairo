@@ -4,6 +4,7 @@ from otomekairo.observations.acquisition import ObservationAcquisition
 from otomekairo.observations.context import ObservationContext
 
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from typing import Any
 
@@ -225,6 +226,7 @@ class ServiceInputPipelineMixin:
         reference_context: dict[str, Any] | None = None,
         recent_interactions: list[dict[str, Any]] | None = None,
         is_api_request: bool = False,
+        prefetched_reported_states_future: Any | None = None,
     ) -> dict[str, Any]:
         cycle_label = self._debug_cycle_label(cycle_id)
         current_client_context = client_context if client_context is not None else {}
@@ -251,22 +253,10 @@ class ServiceInputPipelineMixin:
             trigger_kind=trigger_kind, observation_summary=observation_summary,
             client_context=current_client_context, observed_at=started_at,
         )
-        if precomputed_states is None:
-            precomputed_states = self._refresh_observation_states(
-                state=state, started_at=started_at, input_text=input_text, current_input=current_input,
-                recent_turns=recent_turns, trigger_kind=trigger_kind, client_context=current_client_context,
-                cycle_id=cycle_id, selected_candidate=selected_candidate, observation_summary=observation_summary,
-                capability_request_summary=capability_request_summary, cycle_label=cycle_label,
-            )
         augmented_query_text = self._pipeline_augmented_query_text(
             input_text=input_text, trigger_kind=trigger_kind, observation_summary=observation_summary,
             current_visual_observations=current_visual_observations, current_input=current_input,
             observations=observations,
-        )
-        initial_activity_context = self._load_activity_context(
-            memory_set_id=state["selected_memory_set_id"],
-            actor_ref=current_input.sender_ref,
-            current_time=started_at,
         )
         # モデル選択
         selected_preset = state["model_presets"][state["selected_model_preset_id"]]
@@ -274,24 +264,71 @@ class ServiceInputPipelineMixin:
         persona_context_summary = self._persona_context_trace_summary(
             self._build_selected_persona_context(state=state, role="decision_generation")
         )
+        recall_persona_context = self._build_selected_persona_context(state=state, role="input_interpretation")
 
-        # 想起入力
-        recall_inputs = self._build_pipeline_recall_inputs(
-            input_interpretation=input_interpretation,
-            state=state,
-            cycle_id=cycle_id,
-            started_at=started_at,
-            input_text=input_text,
-            current_input=current_input,
-            recent_turns=recent_turns,
-            augmented_query_text=augmented_query_text,
-            current_visual_observations=current_visual_observations,
-            activity_context=initial_activity_context,
-            model_config=selected_preset,
-            persona_context=self._build_selected_persona_context(state=state, role="input_interpretation"),
-            client_context=current_client_context,
-            cycle_label=cycle_label,
-        )
+        # 状態更新（world_state / activity_state）と想起（embeddings / recall_pack_selection / evidence）は
+        # 互いに読み書き対象が独立しているため並列実行する。
+        if precomputed_states is None:
+            refresh_kwargs: dict[str, Any] = {
+                "state": state,
+                "started_at": started_at,
+                "input_text": input_text,
+                "current_input": current_input,
+                "recent_turns": recent_turns,
+                "trigger_kind": trigger_kind,
+                "client_context": current_client_context,
+                "cycle_id": cycle_id,
+                "selected_candidate": selected_candidate,
+                "observation_summary": observation_summary,
+                "capability_request_summary": capability_request_summary,
+                "cycle_label": cycle_label,
+            }
+            if prefetched_reported_states_future is not None:
+                refresh_kwargs["prefetched_reported_states_future"] = prefetched_reported_states_future
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="otomekairo-pipeline") as executor:
+                states_future = executor.submit(self._refresh_observation_states, **refresh_kwargs)
+                recall_future = executor.submit(
+                    self._build_pipeline_recall_inputs,
+                    input_interpretation=input_interpretation,
+                    state=state,
+                    cycle_id=cycle_id,
+                    started_at=started_at,
+                    input_text=input_text,
+                    current_input=current_input,
+                    recent_turns=recent_turns,
+                    augmented_query_text=augmented_query_text,
+                    current_visual_observations=current_visual_observations,
+                    activity_context=None,
+                    model_config=selected_preset,
+                    persona_context=recall_persona_context,
+                    client_context=current_client_context,
+                    cycle_label=cycle_label,
+                )
+                try:
+                    recall_inputs = recall_future.result()
+                finally:
+                    try:
+                        precomputed_states = states_future.result()
+                    except Exception:
+                        if recall_future.exception() is None:
+                            raise
+        else:
+            recall_inputs = self._build_pipeline_recall_inputs(
+                input_interpretation=input_interpretation,
+                state=state,
+                cycle_id=cycle_id,
+                started_at=started_at,
+                input_text=input_text,
+                current_input=current_input,
+                recent_turns=recent_turns,
+                augmented_query_text=augmented_query_text,
+                current_visual_observations=current_visual_observations,
+                activity_context=None,
+                model_config=selected_preset,
+                persona_context=recall_persona_context,
+                client_context=current_client_context,
+                cycle_label=cycle_label,
+            )
         recall_hint = recall_inputs["recall_hint"]
         recall_pack = recall_inputs["recall_pack"]
         answer_contract = recall_inputs["answer_contract"]
@@ -843,26 +880,29 @@ class ServiceInputPipelineMixin:
     def _refresh_observation_states(self, *, state, started_at, input_text, current_input,
                                     recent_turns, trigger_kind, client_context, cycle_id,
                                     selected_candidate, observation_summary, capability_request_summary,
-                                    cycle_label):
-        world_state_trace, foreground_world_state = self._refresh_world_state_context(
-            state=state,
-            started_at=started_at,
-            input_text=input_text,
-            trigger_kind=trigger_kind,
-            client_context=client_context,
-            cycle_id=cycle_id,
-            selected_candidate=selected_candidate,
-            observation_summary=observation_summary,
-            capability_request_summary=capability_request_summary,
-            persona_context=self._build_selected_persona_context(state=state, role="world_state"),
-            current_person_ref=(
+                                    cycle_label, prefetched_reported_states_future=None):
+        world_state_kwargs: dict[str, Any] = {
+            "state": state,
+            "started_at": started_at,
+            "input_text": input_text,
+            "trigger_kind": trigger_kind,
+            "client_context": client_context,
+            "cycle_id": cycle_id,
+            "selected_candidate": selected_candidate,
+            "observation_summary": observation_summary,
+            "capability_request_summary": capability_request_summary,
+            "persona_context": self._build_selected_persona_context(state=state, role="world_state"),
+            "current_person_ref": (
                 current_input.sender_ref
                 if current_input.sender_ref is not None
                 else current_input.participant_refs[0]
                 if current_input.participant_refs
                 else None
             ),
-        )
+        }
+        if prefetched_reported_states_future is not None:
+            world_state_kwargs["prefetched_reported_states_future"] = prefetched_reported_states_future
+        world_state_trace, foreground_world_state = self._refresh_world_state_context(**world_state_kwargs)
         activity_context, activity_trace = self._refresh_activity_context(
             state=state,
             started_at=started_at,

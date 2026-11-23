@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 from otomekairo.observations.acquisition import ObservationAcquisition
 from otomekairo.observations.models import SourceReport
 
@@ -45,20 +47,50 @@ class ServiceInputWakeObservationMixin:
             return client_context
 
         cycle_label = self._debug_cycle_label(cycle_id)
-        summaries: list[dict[str, Any]] = []
+        runnable: list[dict[str, Any]] = []
         for observation in observations:
             if for_background_thinking and self._wake_observation_source_is_disconnected(observation):
                 source_id = observation["input"]["vision_source_id"]
                 acquisition.reports.append(SourceReport(source_id, None, source_id, None,
                                                          "failed", started_at, "source_unavailable"))
                 continue
-            summary = self._run_wake_policy_observation(
-                acquisition=acquisition,
-                state=state,
-                started_at=started_at,
-                observation=observation,
-                cycle_id=cycle_id,
-            )
+            runnable.append(observation)
+
+        # 独立した vision source が複数ある場合は並列取得し、結果は定義順で反映する。
+        if self._can_run_wake_observations_in_parallel(runnable):
+            with ThreadPoolExecutor(
+                max_workers=len(runnable),
+                thread_name_prefix="otomekairo-wake-obs",
+            ) as executor:
+                futures = [
+                    executor.submit(
+                        self._run_wake_policy_observation,
+                        acquisition=acquisition,
+                        state=state,
+                        started_at=started_at,
+                        observation=observation,
+                        cycle_id=cycle_id,
+                    )
+                    for observation in runnable
+                ]
+                raw_results = [(observation, future.result()) for observation, future in zip(runnable, futures, strict=True)]
+        else:
+            raw_results = [
+                (
+                    observation,
+                    self._run_wake_policy_observation(
+                        acquisition=acquisition,
+                        state=state,
+                        started_at=started_at,
+                        observation=observation,
+                        cycle_id=cycle_id,
+                    ),
+                )
+                for observation in runnable
+            ]
+
+        summaries: list[dict[str, Any]] = []
+        for observation, summary in raw_results:
             if (
                 for_background_thinking
                 and summary.get("failure_code") == "source_unavailable"
@@ -92,6 +124,20 @@ class ServiceInputWakeObservationMixin:
         if visual_signals:
             next_context["visual_observation_signals"] = visual_signals
         return next_context
+
+    def _can_run_wake_observations_in_parallel(self, observations: list[dict[str, Any]]) -> bool:
+        if len(observations) < 2:
+            return False
+        source_keys: list[str] = []
+        for observation in observations:
+            input_payload = observation.get("input")
+            if not isinstance(input_payload, dict):
+                return False
+            source_id = input_payload.get("vision_source_id")
+            if not isinstance(source_id, str) or not source_id.strip():
+                return False
+            source_keys.append(source_id.strip())
+        return len(set(source_keys)) == len(source_keys)
 
     def _enabled_wake_policy_observations(self, state: dict[str, Any]) -> list[dict[str, Any]]:
         wake_policy = state.get("wake_policy")

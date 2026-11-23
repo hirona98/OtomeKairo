@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import unittest
 from dataclasses import replace
 
@@ -47,21 +48,33 @@ def _decision(kind: str) -> dict:
 
 
 class _LLM:
-    def __init__(self, decisions: list[dict], reviews: list[str]) -> None:
-        self.decisions = list(decisions)
+    def __init__(
+        self,
+        self_decisions: list[dict],
+        reviews: list[str],
+        *,
+        outward_decisions: list[dict] | None = None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self.self_decisions = list(self_decisions)
+        self.outward_decisions = list(outward_decisions) if outward_decisions is not None else [_decision("noop")]
         self.reviews = list(reviews)
         self.decision_contexts: list[DecisionContext] = []
         self.review_contexts: list[dict] = []
 
     def generate_decision(self, *, model_config, persona_context, context):
         _ = model_config, persona_context
-        self.decision_contexts.append(context)
-        return self.decisions.pop(0)
+        with self._lock:
+            self.decision_contexts.append(context)
+            if context.comparison_scope == "outward_speech":
+                return self.outward_decisions.pop(0)
+            return self.self_decisions.pop(0)
 
     def generate_autonomous_activity_alignment_review(self, *, model_config, review_context):
         _ = model_config
-        self.review_contexts.append(review_context)
-        return {"outcome": self.reviews.pop(0), "reason_summary": "活動との関係を確認した。"}
+        with self._lock:
+            self.review_contexts.append(review_context)
+            return {"outcome": self.reviews.pop(0), "reason_summary": "活動との関係を確認した。"}
 
 
 class _Service(ServiceInputDecisionComparisonMixin):
@@ -91,7 +104,7 @@ class ActivityAlignmentTests(unittest.TestCase):
         )
 
     def test_run_is_reviewed_once_with_primary_and_supporting_scopes(self) -> None:
-        llm = _LLM([_decision("autonomous_run"), _decision("noop")], ["allow"])
+        llm = _LLM([_decision("autonomous_run")], ["allow"], outward_decisions=[_decision("noop")])
         result = self._run(llm)
         self.assertEqual(len(llm.decision_contexts), 2)
         self.assertEqual(len(llm.review_contexts), 1)
@@ -117,33 +130,42 @@ class ActivityAlignmentTests(unittest.TestCase):
 
     def test_rejected_run_redecides_self_without_reviewing_noop(self) -> None:
         llm = _LLM(
-            [_decision("autonomous_run"), _decision("noop"), _decision("noop")],
+            [_decision("autonomous_run"), _decision("noop")],
             ["reject"],
+            outward_decisions=[_decision("noop")],
         )
         result = self._run(llm)
         self.assertEqual(len(llm.decision_contexts), 3)
         self.assertEqual(len(llm.review_contexts), 1)
-        self.assertIsNotNone(llm.decision_contexts[1].activity_alignment_feedback)
+        self_contexts = [ctx for ctx in llm.decision_contexts if ctx.comparison_scope == "self_activity"]
+        self.assertEqual(len(self_contexts), 2)
+        self.assertIsNotNone(self_contexts[1].activity_alignment_feedback)
         self.assertEqual(result["separated_comparisons"]["self_activity"]["kind"], "noop")
 
     def test_rejected_run_redecides_self_without_reviewing_capability(self) -> None:
         llm = _LLM(
-            [_decision("autonomous_run"), _decision("capability_request"), _decision("noop")],
+            [_decision("autonomous_run"), _decision("capability_request")],
             ["reject"],
+            outward_decisions=[_decision("noop")],
         )
         result = self._run(llm)
         self.assertEqual(len(llm.review_contexts), 1)
         self.assertEqual(result["separated_comparisons"]["self_activity"]["kind"], "capability_request")
 
-    def test_second_rejection_stops_before_outward_decision(self) -> None:
-        llm = _LLM([_decision("autonomous_run"), _decision("autonomous_run")], ["reject", "reject"])
+    def test_second_rejection_fails_without_adopting_outward_decision(self) -> None:
+        llm = _LLM(
+            [_decision("autonomous_run"), _decision("autonomous_run")],
+            ["reject", "reject"],
+            outward_decisions=[_decision("noop")],
+        )
         with self.assertRaises(LLMError):
             self._run(llm)
-        self.assertEqual(len(llm.decision_contexts), 2)
+        self_contexts = [ctx for ctx in llm.decision_contexts if ctx.comparison_scope == "self_activity"]
+        self.assertEqual(len(self_contexts), 2)
         self.assertEqual(len(llm.review_contexts), 2)
 
     def test_initial_noop_needs_no_review(self) -> None:
-        llm = _LLM([_decision("noop"), _decision("noop")], [])
+        llm = _LLM([_decision("noop")], [], outward_decisions=[_decision("noop")])
         self._run(llm)
         self.assertEqual(len(llm.review_contexts), 0)
         self.assertEqual(len(llm.decision_contexts), 2)

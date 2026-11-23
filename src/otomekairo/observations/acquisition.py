@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,6 +22,7 @@ class ObservationAcquisition:
     comparisons: list[dict[str, Any]] = field(default_factory=list)
     reports: list[SourceReport] = field(default_factory=list)
     reference_texts: list[tuple[str, str, str]] = field(default_factory=list, repr=False)
+    _lock: threading.Lock = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
     def add_image(self, *, data_uri: str, source_ref: str, source_kind: str, source_label: str,
                   source_owner: str | None, place_ref: str | None, origin_kind: str,
@@ -28,16 +30,17 @@ class ObservationAcquisition:
                   comparison: dict[str, Any] | None = None, place_name: str | None = None) -> None:
         observation_id = self.allocate_id("visual_observation")
         media_ref = f"media:{uuid.uuid4().hex}"
-        media_type = self.media.add(media_ref, data_uri)
-        self.images.append(Observation(
-            observation_id, source_ref, None, origin_kind, source_kind, source_label, source_owner,
-            place_ref, observed_at, received_at, observation_expires_at(observed_at, self.image_max_age_seconds),
-            time_basis, Image(media_ref, media_type),
-            tuple((p["person_ref"], p["display_name"]) for p in target.get("observed_persons", [])),
-            place_name,
-        ))
-        self.targets.append(target)
-        self.comparisons.append(comparison or {})
+        with self._lock:
+            media_type = self.media.add(media_ref, data_uri)
+            self.images.append(Observation(
+                observation_id, source_ref, None, origin_kind, source_kind, source_label, source_owner,
+                place_ref, observed_at, received_at, observation_expires_at(observed_at, self.image_max_age_seconds),
+                time_basis, Image(media_ref, media_type),
+                tuple((p["person_ref"], p["display_name"]) for p in target.get("observed_persons", [])),
+                place_name,
+            ))
+            self.targets.append(target)
+            self.comparisons.append(comparison or {})
 
     def freeze(self, *, snapshot_at: str, sensor_observations: tuple[Observation, ...],
                sensor_reports: tuple[SourceReport, ...]) -> ObservationContext:

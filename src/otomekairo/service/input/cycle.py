@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 from otomekairo.llm.client import LLMError
@@ -22,24 +24,54 @@ class ServiceInputCycleMixin:
         payload: dict,
         *,
         defer_audio_delivery: bool = False,
+        on_speech_ready: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
+        delivered = False
+
+        def handle_speech_persisted(response_payload: dict[str, Any]) -> None:
+            nonlocal delivered
+            if delivered:
+                return
+            delivered = True
+            self._broadcast_system_notice(response_payload.get("system_notice"))
+            # 音声入力経路は呼び出し側の状態遷移と順序を保つため callback 経由で先行配送する。
+            if not defer_audio_delivery:
+                self._attach_response_audio_delivery(
+                    response_payload,
+                    source_kind="conversation",
+                )
+            elif on_speech_ready is not None:
+                on_speech_ready(response_payload)
+
         # 自己の判断状態を会話到着順に更新する。
         self._cycle_coordinator.enter_foreground()
         try:
-            response = self._handle_conversation_cycle(token, payload)
+            response = self._handle_conversation_cycle(
+                token,
+                payload,
+                on_speech_persisted=handle_speech_persisted,
+            )
         finally:
             self._cycle_coordinator.leave_foreground()
 
-        self._broadcast_system_notice(response.get("system_notice"))
-        # 音声入力経路はassistant_message eventとの順序を保つため呼び出し側で配送する。
-        if not defer_audio_delivery:
-            self._attach_response_audio_delivery(
-                response,
-                source_kind="conversation",
-            )
+        if not delivered:
+            self._broadcast_system_notice(response.get("system_notice"))
+            if not defer_audio_delivery:
+                self._attach_response_audio_delivery(
+                    response,
+                    source_kind="conversation",
+                )
+            elif on_speech_ready is not None:
+                on_speech_ready(response)
         return response
 
-    def _handle_conversation_cycle(self, token: str | None, payload: dict) -> dict[str, Any]:
+    def _handle_conversation_cycle(
+        self,
+        token: str | None,
+        payload: dict,
+        *,
+        on_speech_persisted: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, Any]:
         # 認可
         state = self._require_token(token)
 
@@ -140,6 +172,8 @@ class ServiceInputCycleMixin:
         except Exception:  # noqa: BLE001
             self._end_user_response_cycle()
             raise
+        prefetched_ws_executor: ThreadPoolExecutor | None = None
+        prefetched_reported_states_future: Future[dict[str, Any]] | None = None
         try:
             if not cancel_autonomous_runs:
                 self._apply_autonomous_run_intervention(
@@ -153,6 +187,18 @@ class ServiceInputCycleMixin:
                     recent_turns=recent_turns,
                     cycle_id=cycle_id,
                     current_time=self._now_iso(),
+                )
+            if input_text.strip():
+                # 本人報告抽出は観測・入力解釈に依存しないため、視覚取得の裏で先行実行する。
+                prefetched_ws_executor = ThreadPoolExecutor(
+                    max_workers=1,
+                    thread_name_prefix="otomekairo-ws-select",
+                )
+                prefetched_reported_states_future = prefetched_ws_executor.submit(
+                    self.llm.generate_world_state_source_selection,
+                    model_config=state["model_presets"][state["selected_model_preset_id"]],
+                    persona_context=self._build_selected_persona_context(state=state, role="world_state"),
+                    input_text=input_text,
                 )
             acquisition = self._new_observation_acquisition(state)
             # 会話ごとに感覚を更新してから、入力解釈と行動判断へ進む。
@@ -191,20 +237,24 @@ class ServiceInputCycleMixin:
                 client_context=current_client_context,
                 interaction_context=interaction_context,
                 observation_summary=observation_summary,
+                prefetched_reported_states_future=prefetched_reported_states_future,
             )
 
             # 成功
-            response = self._complete_input_success(
-                cycle_id=cycle_id,
-                started_at=started_at,
-                state=state,
-                runtime_summary=runtime_summary,
-                input_text=input_text,
-                client_context=current_client_context,
-                interaction_context=interaction_context,
-                pipeline=pipeline,
-                observation_summary=observation_summary,
-            )
+            complete_kwargs: dict[str, Any] = {
+                "cycle_id": cycle_id,
+                "started_at": started_at,
+                "state": state,
+                "runtime_summary": runtime_summary,
+                "input_text": input_text,
+                "client_context": current_client_context,
+                "interaction_context": interaction_context,
+                "pipeline": pipeline,
+                "observation_summary": observation_summary,
+            }
+            if on_speech_persisted is not None:
+                complete_kwargs["on_speech_persisted"] = on_speech_persisted
+            response = self._complete_input_success(**complete_kwargs)
             debug_log(
                 "Conversation",
                 f"{self._short_cycle_id(cycle_id)} done result={response['result_kind']}",
@@ -288,6 +338,10 @@ class ServiceInputCycleMixin:
                 ongoing_action_transition_summary=ongoing_action_transition_summary,
             )
         finally:
+            if prefetched_reported_states_future is not None:
+                prefetched_reported_states_future.cancel()
+            if prefetched_ws_executor is not None:
+                prefetched_ws_executor.shutdown(wait=True, cancel_futures=True)
             if "acquisition" in locals():
                 acquisition.close()
             self._end_user_response_cycle()
