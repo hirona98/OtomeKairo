@@ -48,15 +48,24 @@ class MemorySetInUseError(ValueError):
 
 
 class StoreCloneMixin:
+    def has_running_memory_postprocess_jobs(self, memory_set_ids: tuple[str, ...]) -> bool:
+        with self._memory_db_read() as conn:
+            return self._has_running_memory_postprocess_jobs(conn, memory_set_ids)
+
+    def _has_running_memory_postprocess_jobs(
+        self, conn: sqlite3.Connection, memory_set_ids: tuple[str, ...],
+    ) -> bool:
+        placeholders = ", ".join("?" for _ in memory_set_ids)
+        return conn.execute(
+            "SELECT 1 FROM memory_postprocess_jobs "
+            f"WHERE memory_set_id IN ({placeholders}) AND result_status = 'running' LIMIT 1",
+            memory_set_ids,
+        ).fetchone() is not None
+
     def delete_memory_set_records(self, memory_set_id: str) -> None:
         # トランザクション
         with self._memory_db() as conn:
-            running_job = conn.execute(
-                "SELECT 1 FROM memory_postprocess_jobs "
-                "WHERE memory_set_id = ? AND result_status = 'running' LIMIT 1",
-                (memory_set_id,),
-            ).fetchone()
-            if running_job is not None:
+            if self._has_running_memory_postprocess_jobs(conn, (memory_set_id,)):
                 raise MemorySetInUseError("The memory set has a running postprocess job.")
 
             # ベクトル削除

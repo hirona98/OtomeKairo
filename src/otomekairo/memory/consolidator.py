@@ -665,14 +665,12 @@ class MemoryConsolidator:
         cycle_id: str,
         prepared: dict[str, Any],
         interpretation: dict[str, Any],
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, Any]:
         # 訂正の候補と選定
         targets = prepared.get("targets", [])
         if not isinstance(targets, list):
             raise ValueError("Correction targets must be a list.")
         selection = self._memory_interpretation_correction_selection(interpretation)
-        if not targets and selection is not None and selection["correction_status"] == "no_correction":
-            return None
 
         # 訂正文脈
         return {
@@ -689,14 +687,12 @@ class MemoryConsolidator:
         self,
         interpretation: dict[str, Any],
     ) -> dict[str, Any] | None:
-        correction_status = interpretation.get("correction_status")
-        selected_targets = interpretation.get("selected_targets")
-        if correction_status is None and selected_targets is None:
+        if "correction_status" not in interpretation and "selected_targets" not in interpretation:
             return None
         # 契約検証の失敗理由は correction.run() でそのまま failure_reason に残す。
         return {
-            "correction_status": correction_status,
-            "selected_targets": selected_targets,
+            "correction_status": interpretation.get("correction_status"),
+            "selected_targets": interpretation.get("selected_targets"),
         }
 
     def _memory_decision_summary(self, decision: dict[str, Any]) -> dict[str, Any]:

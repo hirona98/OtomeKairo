@@ -401,6 +401,8 @@ capability 実行は次の順序で行う。
 8. server が `request_id`、`target_client_id`、`result_schema` を検証する。
 9. server が `capability_id` ごとの follow-up pipeline で `memory_policy`、`state_policy`、`inspection_fields` に従って記憶、状態、inspection を更新する。
 
+各 request の結果受理、期限切れ、送信失敗は一度だけ確定する。同期結果も受理時に結果待ちから外す。確定した経路が busy の解除と後続の状態更新を担当する。
+
 LLM が実行要求案を出しても、server の検証を通らない要求は実行しない。
 LLM 出力契約の repair 後も不正な要求は判断サイクルの `internal_failure` とする。出力契約通過後に binding や runtime state が変化した場合は、実行境界の明示的な capability failure として記録する。
 

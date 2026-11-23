@@ -103,6 +103,26 @@ def test_correction_selection_preserves_concrete_validator_error() -> None:
     assert "correction_status" in trace["failure_reason"]
 
 
+@pytest.mark.parametrize("selected_targets, expected", [
+    ([], "skipped"),
+    ([{"revision_id": "revision:1", "memory_unit_id": "memory_unit:1", "reason_summary": "fixture"}], "failed"),
+])
+def test_correction_validates_selection_even_without_candidates(selected_targets, expected) -> None:
+    consolidator = MemoryConsolidator.__new__(MemoryConsolidator)
+    context = consolidator._build_correction_context(
+        input_text="fixture", speech_payload=None, decision={}, event_ids=[],
+        cycle_id="cycle:test", prepared={"targets": []},
+        interpretation={"correction_status": "no_correction", "selected_targets": selected_targets},
+    )
+    reconciler = MemoryCorrectionReconciler(store=Mock(), action_resolver=Mock())
+    actions, trace = reconciler.run(context=context, finished_at="2026-11-22T12:00:00+09:00")
+
+    assert actions == []
+    assert trace["result_status"] == expected
+    if expected == "failed":
+        assert "selected_targets" in trace["failure_reason"]
+
+
 def test_mcp_tool_name_and_capability_decision_view_are_not_truncated(tmp_path) -> None:
     service = OtomeKairoService(tmp_path)
     long_tool_name = "mcp_tool_" + ("very_long_identifier_segment_" * 6)

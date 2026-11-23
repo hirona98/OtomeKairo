@@ -87,7 +87,7 @@ def test_failed_control_delivery_ends_the_connection_and_releases_its_lease(audi
             settings["microphone_settings"]["input_source"] = "console_microphone"
             monkeypatch.setattr(runtime, "_read_audio_settings", lambda: settings)
             runtime.reload_settings()
-    assert socket.closed.is_set()
+    assert socket.closed.wait(2)
     assert runtime._active_connection is None
     assert connection.lease_generation is None
     assert connection.session_id not in runtime._connections

@@ -249,7 +249,7 @@ def _read_config_db_access_token(db_path: Path) -> str:
     if not db_path.is_file():
         return ""
     try:
-        with sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True) as conn:
+        with sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
             row = conn.execute(
                 """
                 SELECT console_access_token

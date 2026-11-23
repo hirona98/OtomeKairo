@@ -287,12 +287,11 @@ class ServiceCapabilityMixin:
             "event": threading.Event(),
             "response": None,
             "request_record": request_record,
-            "wait_for_response": wait_for_response,
-            "pruned_timeout": False,
-            "timeout_transition_summary": None,
+            "failure": None,
         }
+        request_id = request_record["request_id"]
         with self._capability_request_lock:
-            self._pending_capability_requests[request_record["request_id"]] = pending
+            self._pending_capability_requests[request_id] = pending
             # 送信直後に結果が返っても busy が残留しないよう、配送前に busy を立てる。
             self._set_capability_runtime_busy(request_record=request_record)
 
@@ -305,125 +304,44 @@ class ServiceCapabilityMixin:
                 "data": self._capability_request_event_data(request_record),
             },
         )
-        if not sent:
-            with self._capability_request_lock:
-                self._pending_capability_requests.pop(request_record["request_id"], None)
-            self._clear_capability_runtime_busy(
-                capability_id=capability_id,
-                request_id=request_record["request_id"],
-                action_id=request_record.get("action_id"),
-            )
-            self._mark_capability_runtime_failure(
-                capability_id=capability_id,
-                current_time=self._now_iso(),
-                failure_summary=self._capability_dispatch_transition_reason_summary(reason_code="dispatch_failed"),
-                unavailable_reason="dispatch_failed",
-                vision_source_id=request_record.get("vision_source_id"),
-                unavailable_seconds=int(state_policy.get("unavailable_seconds_on_dispatch_failure") or 0),
-            )
-            transition_summary = self._finish_capability_ongoing_action(
-                request_record=request_record,
-                current_time=self._now_iso(),
-                terminal_kind="interrupted",
-                reason_code="dispatch_failed",
-                terminal_reason=self._capability_dispatch_transition_reason_summary(
-                    reason_code="dispatch_failed",
-                ),
-                final_step_summary=f"{capability_id} request の送信に失敗した。",
-                transition_source="capability_dispatch",
-                detail_summary=self._capability_dispatch_transition_detail_summary(
-                    capability_id=capability_id,
-                    reason_code="dispatch_failed",
-                ),
-            )
+        if sent:
             debug_log(
                 component,
-                f"capability dispatch failed request={request_record['request_id']} capability={capability_id}",
-                level="ERROR",
-            )
-            raise CapabilityDispatchError(
-                f"Capability request dispatch failed: {capability_id}",
-                capability_request_summary=self._capability_request_summary(
-                    request_record,
-                    status="dispatch_failed",
+                (
+                    f"capability dispatched request={request_id} "
+                    f"capability={capability_id} target_client={target_client_id} timeout_ms={timeout_ms}"
                 ),
-                ongoing_action_transition_summary=transition_summary,
+            )
+            if wait_for_response and not pending["event"].wait(timeout=(timeout_ms / 1000.0) + 1.0):
+                self._fail_pending_capability_request(
+                    request_id, reason_code="request_timeout", current_time=self._now_iso()
+                )
+        else:
+            self._fail_pending_capability_request(
+                request_id, reason_code="dispatch_failed", current_time=self._now_iso()
             )
 
-        debug_log(
-            component,
-            (
-                f"capability dispatched request={request_record['request_id']} "
-                f"capability={capability_id} target_client={target_client_id} timeout_ms={timeout_ms}"
-            ),
-        )
-        if not wait_for_response:
-            return {
-                "request_record": request_record,
-                "capability_request_summary": self._capability_request_summary(request_record),
-                "ongoing_action_transition_summary": self._capability_ongoing_action_transition_summary(
-                    request_record=request_record,
-                    current_time=current_time,
-                    final_state="waiting_result",
-                    reason_summary=self._capability_dispatch_transition_reason_summary(
-                        reason_code="request_dispatched",
-                    ),
-                    reason_code="request_dispatched",
-                    transition_source="capability_dispatch",
-                ),
-            }
-
-        # 同期実行では、その場で result を待つ。
-        pending["event"].wait(timeout=(timeout_ms / 1000.0) + 1.0)
         with self._capability_request_lock:
-            result = pending["response"]
-            pruned_timeout = bool(pending.get("pruned_timeout"))
-            transition_summary = pending.get("timeout_transition_summary")
-            removed = self._pending_capability_requests.pop(request_record["request_id"], None)
-        if not isinstance(result, dict):
-            if not pruned_timeout and removed is not None:
-                self._clear_capability_runtime_busy(
-                    capability_id=capability_id,
-                    request_id=request_record["request_id"],
-                    action_id=request_record.get("action_id"),
-                )
-                self._mark_capability_runtime_failure(
-                    capability_id=capability_id,
-                    current_time=self._now_iso(),
-                    failure_summary=self._capability_dispatch_transition_reason_summary(reason_code="request_timeout"),
-                    unavailable_reason="request_timeout",
-                    vision_source_id=request_record.get("vision_source_id"),
-                    unavailable_seconds=int(state_policy.get("unavailable_seconds_on_timeout") or 0),
-                )
-                transition_summary = self._finish_capability_ongoing_action(
-                    request_record=request_record,
-                    current_time=self._now_iso(),
-                    terminal_kind="interrupted",
-                    reason_code="request_timeout",
-                    terminal_reason=self._capability_dispatch_transition_reason_summary(
-                        reason_code="request_timeout",
-                    ),
-                    final_step_summary=f"{capability_id} の結果待ちが timeout した。",
-                    transition_source="capability_dispatch",
-                    detail_summary=self._capability_dispatch_transition_detail_summary(
-                        capability_id=capability_id,
-                        reason_code="request_timeout",
-                    ),
-                )
-                debug_log(
-                    component,
-                    f"capability timeout request={request_record['request_id']} capability={capability_id}",
-                    level="WARNING",
-                )
-            raise CapabilityDispatchError(
-                f"Capability request timed out: {capability_id}",
-                capability_request_summary=self._capability_request_summary(
-                    request_record,
-                    status="request_timeout",
+            failure = pending["failure"]
+            response = pending["response"]
+        if failure is not None:
+            raise failure
+        if wait_for_response:
+            return response
+        return {
+            "request_record": request_record,
+            "capability_request_summary": self._capability_request_summary(request_record),
+            "ongoing_action_transition_summary": self._capability_ongoing_action_transition_summary(
+                request_record=request_record,
+                current_time=current_time,
+                final_state="waiting_result",
+                reason_summary=self._capability_dispatch_transition_reason_summary(
+                    reason_code="request_dispatched",
                 ),
-                ongoing_action_transition_summary=transition_summary,
-            )
-        return result
+                reason_code="request_dispatched",
+                transition_source="capability_dispatch",
+            ),
+        }
 
     def _accept_capability_result(
         self,
@@ -501,13 +419,9 @@ class ServiceCapabilityMixin:
                 **result_payload,
                 "request_record": dict(request_record),
             }
-            if pending.get("wait_for_response"):
-                pending["response"] = response
-                pending_event = pending.get("event")
-                if hasattr(pending_event, "set"):
-                    pending_event.set()
-                return response
-            self._pending_capability_requests.pop(request_id, None)
+            self._pending_capability_requests.pop(request_id)
+            pending["response"] = response
+            pending["event"].set()
 
         return response
 
@@ -1829,68 +1743,115 @@ class ServiceCapabilityMixin:
             return "mcp.call_tool が error で終了した。"
         return f"{capability_id} の結果を受け取った。"
 
+    def _claim_capability_failure_locked(
+        self, request_id: str, *, reason_code: str, current_time: str,
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        pending = self._pending_capability_requests.pop(request_id, None)
+        if pending is None or not isinstance(pending.get("request_record"), dict):
+            return None
+
+        request_record = pending["request_record"]
+        capability_id = request_record["capability_id"]
+        reason_summary = self._capability_dispatch_transition_reason_summary(reason_code=reason_code)
+        step_summary = (
+            f"{capability_id} の結果待ちが timeout した。"
+            if reason_code == "request_timeout" else f"{capability_id} request の送信に失敗した。"
+        )
+        detail_summary = self._capability_dispatch_transition_detail_summary(
+            capability_id=capability_id, reason_code=reason_code,
+        )
+        transition = {
+            "request_record": request_record,
+            "current_time": current_time,
+            "reason_code": reason_code,
+            "transition_source": "capability_dispatch",
+            "detail_summary": detail_summary,
+        }
+        summary = self._capability_ongoing_action_transition_summary(
+            **transition, final_state="interrupted", reason_summary=reason_summary, step_summary=step_summary,
+        )
+        message = (
+            f"Capability request timed out: {capability_id}"
+            if reason_code == "request_timeout" else f"Capability request dispatch failed: {capability_id}"
+        )
+        pending["failure"] = CapabilityDispatchError(
+            message,
+            capability_request_summary=self._capability_request_summary(request_record, status=reason_code),
+            ongoing_action_transition_summary=summary,
+        )
+        return pending, {
+            **transition,
+            "terminal_kind": "interrupted",
+            "terminal_reason": reason_summary,
+            "final_step_summary": step_summary,
+        }
+
+    def _fail_pending_capability_request(self, request_id: str, *, reason_code: str, current_time: str) -> None:
+        with self._capability_request_lock:
+            failure = self._claim_capability_failure_locked(
+                request_id, reason_code=reason_code, current_time=current_time,
+            )
+        if failure is not None:
+            self._finish_capability_request_failure(*failure)
+
+    def _finish_capability_request_failure(self, pending: dict[str, Any], transition: dict[str, Any]) -> None:
+        request_record = transition["request_record"]
+        capability_id = request_record["capability_id"]
+        request_id = request_record["request_id"]
+        reason_code = transition["reason_code"]
+        current_time = transition["current_time"]
+        timed_out = reason_code == "request_timeout"
+        try:
+            self._clear_capability_runtime_busy(
+                capability_id=capability_id, request_id=request_id, action_id=request_record.get("action_id"),
+            )
+            state_policy = self._capability_state_policy(capability_id)
+            cooldown_key = "unavailable_seconds_on_timeout" if timed_out else "unavailable_seconds_on_dispatch_failure"
+            self._mark_capability_runtime_failure(
+                capability_id=capability_id,
+                current_time=current_time,
+                failure_summary=transition["terminal_reason"],
+                unavailable_reason=reason_code,
+                vision_source_id=request_record.get("vision_source_id"),
+                unavailable_seconds=int(state_policy.get(cooldown_key) or 0),
+            )
+            self._finish_capability_ongoing_action(**transition)
+            if timed_out and isinstance(request_record.get("autonomous_run_id"), str):
+                self._mark_autonomous_run_capability_wait_interrupted(
+                    request_record=request_record,
+                    current_time=current_time,
+                    reason_code=reason_code,
+                    reason_summary=transition["terminal_reason"],
+                )
+            debug_log(
+                "Capability", f"capability {reason_code} request={request_id} capability={capability_id}",
+                level="WARNING" if timed_out else "ERROR",
+            )
+        finally:
+            event = pending.get("event")
+            if event is not None:
+                event.set()
+
     def _prune_pending_capability_requests(self, *, current_time: str) -> None:
-        # 遅延 result を受け続けないよう期限切れ request を破棄する。
-        expired: list[tuple[dict[str, Any], dict[str, Any]]] = []
+        # pending を取り除いた経路だけが、要求を timeout として終端させる。
+        expired = []
         current_dt = parse_iso(current_time)
         with self._capability_request_lock:
             for request_id, pending in list(self._pending_capability_requests.items()):
                 request_record = pending.get("request_record")
                 if not isinstance(request_record, dict):
-                    self._pending_capability_requests.pop(request_id, None)
+                    self._pending_capability_requests.pop(request_id)
                     continue
                 expires_at = request_record.get("expires_at")
                 if isinstance(expires_at, str) and parse_iso(expires_at) > current_dt:
                     continue
-                self._pending_capability_requests.pop(request_id, None)
-                pending["pruned_timeout"] = True
-                expired.append((pending, dict(request_record)))
-        for pending, request_record in expired:
-            capability_id = str(request_record.get("capability_id") or "").strip()
-            if capability_id:
-                self._clear_capability_runtime_busy(
-                    capability_id=capability_id,
-                    request_id=request_record.get("request_id"),
-                    action_id=request_record.get("action_id"),
+                failure = self._claim_capability_failure_locked(
+                    request_id, reason_code="request_timeout", current_time=current_time,
                 )
-                state_policy = self._capability_state_policy(capability_id)
-                self._mark_capability_runtime_failure(
-                    capability_id=capability_id,
-                    current_time=current_time,
-                    failure_summary=self._capability_dispatch_transition_reason_summary(reason_code="request_timeout"),
-                    unavailable_reason="request_timeout",
-                    vision_source_id=request_record.get("vision_source_id"),
-                    unavailable_seconds=int(state_policy.get("unavailable_seconds_on_timeout") or 0),
-                )
-            transition_summary = self._finish_capability_ongoing_action(
-                request_record=request_record,
-                current_time=current_time,
-                terminal_kind="interrupted",
-                reason_code="request_timeout",
-                terminal_reason=self._capability_dispatch_transition_reason_summary(
-                    reason_code="request_timeout",
-                ),
-                final_step_summary=f"{request_record.get('capability_id')} の結果待ちが timeout した。",
-                transition_source="capability_dispatch",
-                detail_summary=self._capability_dispatch_transition_detail_summary(
-                    capability_id=str(request_record.get("capability_id") or ""),
-                    reason_code="request_timeout",
-                ),
-            )
-            if isinstance(request_record.get("autonomous_run_id"), str):
-                self._mark_autonomous_run_capability_wait_interrupted(
-                    request_record=request_record,
-                    current_time=current_time,
-                    reason_code="request_timeout",
-                    reason_summary=self._capability_dispatch_transition_reason_summary(
-                        reason_code="request_timeout",
-                    ),
-                )
-            with self._capability_request_lock:
-                pending["timeout_transition_summary"] = transition_summary
-                pending_event = pending.get("event")
-                if pending.get("wait_for_response") and hasattr(pending_event, "set"):
-                    pending_event.set()
+                if failure is not None:
+                    expired.append(failure)
+        for failure in expired:
+            self._finish_capability_request_failure(*failure)
 
     def _validate_capability_payload(self, *, payload: Any, schema: Any, label: str) -> None:
         validate_capability_payload(payload=payload, schema=schema, label=label)

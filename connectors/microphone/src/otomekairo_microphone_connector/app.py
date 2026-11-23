@@ -25,6 +25,8 @@ FRAME_BYTES = 640
 CONFIG_POLL_SECONDS = 2.0
 DEVICE_SCAN_SECONDS = 5.0
 HEARTBEAT_SECONDS = 5.0
+MAX_WAITING_PLAYBACKS = 4
+PLAYBACK_CHUNK_SECONDS = 0.02
 
 
 class ConnectorError(RuntimeError):
@@ -496,7 +498,7 @@ class MicrophoneConnector:
                 } or matched is None:
                     time.sleep(CONFIG_POLL_SECONDS)
                     continue
-                self._run_playback_connection(selected, matched["device_index"])
+                self._run_playback_connection(output_state["destination"], selected, matched["device_index"])
             except KeyboardInterrupt:
                 raise
             except Exception as exc:  # noqa: BLE001
@@ -505,6 +507,7 @@ class MicrophoneConnector:
 
     def _run_playback_connection(
         self,
+        destination: str,
         selected_device: dict[str, str],
         device_index: int,
     ) -> None:
@@ -533,20 +536,22 @@ class MicrophoneConnector:
                     }
                 )
             )
-            playback_queue: queue.Queue[tuple[bytes, int] | None] = queue.Queue()
-            playback_error: list[BaseException] = []
+            playback_queue: queue.Queue[bytes] = queue.Queue(maxsize=MAX_WAITING_PLAYBACKS)
+            stop_playback = threading.Event()
+            playback_error: Exception | None = None
 
             def playback_worker() -> None:
-                while True:
-                    item = playback_queue.get()
-                    if item is None:
-                        return
-                    wav_payload, target_device_index = item
-                    try:
-                        self._play_wav(wav_payload, device_index=target_device_index)
-                    except BaseException as exc:  # noqa: BLE001
-                        playback_error.append(exc)
-                        return
+                nonlocal playback_error
+                try:
+                    while not stop_playback.is_set():
+                        try:
+                            wav_payload = playback_queue.get(timeout=0.1)
+                        except queue.Empty:
+                            continue
+                        self._play_wav(wav_payload, device_index=device_index, stop_event=stop_playback)
+                except Exception as exc:  # noqa: BLE001
+                    playback_error = exc
+                    stop_playback.set()
 
             playback_thread = threading.Thread(
                 target=playback_worker,
@@ -557,31 +562,19 @@ class MicrophoneConnector:
             pending_metadata: dict[str, Any] | None = None
             last_config_poll = 0.0
             try:
-                while True:
-                    if playback_error:
-                        raise playback_error[0]
+                while not stop_playback.is_set():
                     now = time.monotonic()
                     if now - last_config_poll >= CONFIG_POLL_SECONDS:
                         current = self._fetch_output_state()
-                        current_devices = self._list_alsa_devices(direction="output")
-                        current_match = (
-                            self._find_selected_device(
-                                current_devices,
-                                current["local_output_device"],
-                            )
-                            if current["local_output_device"] is not None
-                            else None
-                        )
                         if (
-                            current["destination"] not in {
-                                "otomekairo",
-                                "cocoro_console",
-                            }
+                            current["destination"] != destination
                             or current["local_output_device"] != selected_device
-                            or current_match is None
                         ):
                             raise ReconnectRequested("Audio output settings changed.")
-                        device_index = current_match["device_index"]
+                        current_devices = self._list_alsa_devices(direction="output")
+                        current_match = self._find_selected_device(current_devices, selected_device)
+                        if current_match is None or current_match["device_index"] != device_index:
+                            raise ReconnectRequested("The selected audio output device changed.")
                         last_config_poll = now
                     try:
                         message = websocket.recv(timeout=CONFIG_POLL_SECONDS)
@@ -605,12 +598,23 @@ class MicrophoneConnector:
                     pending_metadata = None
                     if metadata.get("byte_count") != len(message):
                         raise ConnectorError("assistant_audio byte_count mismatch.")
-                    if playback_error:
-                        raise playback_error[0]
-                    playback_queue.put((message, device_index))
+                    try:
+                        playback_queue.put_nowait(message)
+                    except queue.Full as exc:
+                        raise ConnectorError("Audio playback queue is full.") from exc
+                if playback_error is not None:
+                    raise playback_error
             finally:
-                playback_queue.put(None)
+                stop_playback.set()
+                while not playback_queue.empty():
+                    try:
+                        playback_queue.get_nowait()
+                    except queue.Empty:
+                        break
                 playback_thread.join(timeout=5.0)
+                if playback_thread.is_alive():
+                    self._log("旧デバイスの音声出力が解放されるまで待機します。", level="WARNING")
+                    playback_thread.join()
 
     def _fetch_output_state(self) -> dict[str, Any]:
         request = urllib.request.Request(
@@ -654,7 +658,9 @@ class MicrophoneConnector:
             "local_output_device": deepcopy(device),
         }
 
-    def _play_wav(self, payload: bytes, *, device_index: int) -> None:
+    def _play_wav(self, payload: bytes, *, device_index: int, stop_event: threading.Event) -> None:
+        if stop_event.is_set():
+            return
         audio_format = channels = sample_rate = bits_per_sample = 0
         audio_data: bytes | None = None
         if len(payload) < 12 or payload[:4] != b"RIFF" or payload[8:12] != b"WAVE":
@@ -683,13 +689,23 @@ class MicrophoneConnector:
         )
         if dtype is None or channels < 1 or sample_rate < 1 or not audio_data:
             raise ConnectorError("assistant_audio format is unsupported.")
+        chunk_bytes = max(1, int(sample_rate * PLAYBACK_CHUNK_SECONDS)) * channels * (bits_per_sample // 8)
+        if stop_event.is_set():
+            return
         with sounddevice.RawOutputStream(
             device=device_index,
             samplerate=sample_rate,
             channels=channels,
             dtype=dtype,
         ) as output:
-            output.write(audio_data)
+            samples = memoryview(audio_data)
+            for offset in range(0, len(samples), chunk_bytes):
+                if stop_event.is_set():
+                    output.abort()
+                    return
+                output.write(samples[offset : offset + chunk_bytes])
+            if stop_event.is_set():
+                output.abort()
 
     def _find_selected_device(
         self,

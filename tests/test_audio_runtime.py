@@ -1,4 +1,5 @@
 import json
+import threading
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,9 +34,19 @@ class FakeWebSocket:
     def __init__(self) -> None:
         self.sent: list[dict] = []
         self.closed = False
+        self._condition = threading.Condition()
 
     def send_json(self, payload: dict) -> None:
-        self.sent.append(payload)
+        with self._condition:
+            self.sent.append(payload)
+            self._condition.notify_all()
+
+    def wait_for_message(self, message_type: str) -> bool:
+        with self._condition:
+            return self._condition.wait_for(
+                lambda: any(payload["type"] == message_type for payload in self.sent),
+                timeout=2,
+            )
 
     def close(self) -> None:
         self.closed = True
@@ -388,7 +399,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
                 )
 
                 self.assertEqual(enrollment["completed_samples"], 0)
-                self.assertEqual(audio_socket.sent[-1]["type"], "audio_resumed")
+                self.assertTrue(audio_socket.wait_for_message("audio_resumed"))
                 self.assertEqual(
                     service._audio_runtime.snapshot()["mode"],
                     "enrollment",

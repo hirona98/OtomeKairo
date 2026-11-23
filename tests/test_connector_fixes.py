@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import json
 import socket
+import sqlite3
 import subprocess
 import sys
 from pathlib import Path
@@ -154,6 +155,23 @@ def test_readonly_config_db_lookup_does_not_create_empty_files(tmp_path) -> None
     assert mic_config._read_config_db_token(missing) == ""
     assert connector_runtime_config_ready._read_config_db_access_token(missing) == ""
     assert not missing.exists()
+
+
+@pytest.mark.parametrize("directory_name", ["work#copy", "work?copy", "work copy", "work%23copy"])
+def test_readonly_config_db_lookup_escapes_path(tmp_path, directory_name) -> None:
+    path = tmp_path / directory_name / "config.db"
+    path.parent.mkdir()
+    connection = sqlite3.connect(path)
+    try:
+        with connection:
+            connection.execute("CREATE TABLE server_identity (id INTEGER PRIMARY KEY, console_access_token TEXT)")
+            connection.execute("INSERT INTO server_identity VALUES (1, 'fixture-token')")
+    finally:
+        connection.close()
+
+    assert tapo_config._read_config_db_access_token(path) == "fixture-token"
+    assert mcp_config._read_config_db_access_token(path) == "fixture-token"
+    assert mic_config._read_config_db_token(path) == "fixture-token"
 
 
 def test_cocoro_notify_help_after_config_option_prints_usage() -> None:

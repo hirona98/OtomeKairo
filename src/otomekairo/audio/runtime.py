@@ -31,6 +31,7 @@ LEASE_TIMEOUT_SECONDS = 15
 ENROLLMENT_TIMEOUT_SECONDS = 120
 NORMAL_ACTIVE_SECONDS = 180
 MAX_WAITING_UTTERANCES = 4
+MAX_PENDING_CONTROL_MESSAGES = 16
 ENROLLMENT_REQUIRED_SAMPLES = 3
 ENROLLMENT_MINIMUM_SAMPLES = 32000
 
@@ -50,10 +51,21 @@ class AudioConnection:
     endpoint_source: str
     client_id: str | None = None
     lease_generation: int | None = None
+    started_generation: int | None = None
+    queued_controls: int = 0
+    control_queue_overflow: bool = False
     last_heartbeat_monotonic: float | None = None
     last_heartbeat_at: str | None = None
     device: dict[str, str] | None = None
     capture_settings: dict[str, Any] | None = None
+
+
+@dataclass(frozen=True)
+class AudioControl:
+    connection: AudioConnection
+    payload: dict[str, Any]
+    done: threading.Event | None
+    close_after: bool
 
 
 @dataclass(frozen=True)
@@ -81,6 +93,7 @@ class AudioRuntime:
         self._utterance_seq = 0
         self._segmenter: AudioSegmenter | None = None
         self._waiting: deque[QueuedUtterance] = deque()
+        self._control_queue: deque[AudioControl] = deque()
         self._processing: QueuedUtterance | None = None
         self._paused_reason: str | None = None
         self._conversation_input_blocked_reason: str | None = None
@@ -97,9 +110,13 @@ class AudioRuntime:
         self._dbfs: float | None = None
         self._last_metric_publish_monotonic = 0.0
         self._last_published_fingerprint: str | None = None
+        self._state_send_lock = threading.Lock()
+        self._pending_state_publish: bool | None = None
         self._stop_event = threading.Event()
         self._worker_thread: threading.Thread | None = None
         self._watchdog_thread: threading.Thread | None = None
+        self._control_thread: threading.Thread | None = None
+        self._state_publisher_thread: threading.Thread | None = None
         self._parallel_executor: ThreadPoolExecutor | None = None
         self._amivoice = AmiVoiceClient()
         self._settings = self._read_audio_settings()
@@ -132,10 +149,14 @@ class AudioRuntime:
             connections = list(self._connections.values())
             self._connections.clear()
             self._active_connection = None
+            while self._control_queue:
+                control = self._control_queue.popleft()
+                if control.done is not None:
+                    control.done.set()
             self._condition.notify_all()
         for connection in connections:
             connection.websocket.close()
-        for thread in (self._worker_thread, self._watchdog_thread):
+        for thread in (self._worker_thread, self._watchdog_thread, self._control_thread, self._state_publisher_thread):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=5.0)
         if self._parallel_executor is not None:
@@ -245,19 +266,15 @@ class AudioRuntime:
         code: str,
         message: str,
     ) -> None:
-        with self._lock:
+        done = threading.Event()
+        with self._condition:
             connection = self._connections.get(session_id)
-        if connection is not None:
-            try:
-                connection.websocket.send_json(
-                    {
-                        "type": "audio_error",
-                        "code": code,
-                        "message": message,
-                    }
-                )
-            except OSError:
-                pass
+            if connection is None:
+                return
+            self._queue_control_locked(
+                connection, {"type": "audio_error", "code": code, "message": message}, done=done,
+            )
+        done.wait()
 
     def reload_settings(self) -> None:
         new_settings = self._read_audio_settings()
@@ -271,7 +288,7 @@ class AudioRuntime:
             self._web_input_session = None
             active = self._active_connection
             if active is not None:
-                self._send_control_locked(active, {
+                self._queue_control_locked(active, {
                     "type": "audio_paused",
                     "lease_generation": active.lease_generation,
                     "reason": "settings_reloaded",
@@ -732,6 +749,7 @@ class AudioRuntime:
         payload: dict[str, Any],
     ) -> None:
         normalized = self._validate_audio_start(connection, payload)
+        started = threading.Event()
         with self._condition:
             effective_source = self._effective_source_locked()
             if connection.endpoint_source != effective_source:
@@ -809,7 +827,8 @@ class AudioRuntime:
                 if initial_pause_reason is None
                 else None
             )
-            connection.websocket.send_json(
+            self._queue_control_locked(
+                connection,
                 {
                     "type": "audio_started",
                     "protocol_version": AUDIO_PROTOCOL_VERSION,
@@ -823,9 +842,11 @@ class AudioRuntime:
                     "paused_reason": initial_pause_reason,
                     "heartbeat_interval_seconds": HEARTBEAT_INTERVAL_SECONDS,
                     "lease_timeout_seconds": LEASE_TIMEOUT_SECONDS,
-                }
+                },
+                done=started,
             )
-        self._publish_state(force=True)
+        started.wait()
+        self._request_state_publish(force=True)
 
     def _handle_binary(
         self,
@@ -851,6 +872,12 @@ class AudioRuntime:
                     "audio_lease_revoked",
                     "The audio input lease is no longer active.",
                 )
+            if connection.started_generation != connection.lease_generation:
+                raise ServiceError(
+                    400,
+                    "invalid_audio_frame",
+                    "Binary audio is not accepted before audio_started.",
+                )
             if self._paused_reason is not None:
                 raise ServiceError(
                     409,
@@ -873,11 +900,13 @@ class AudioRuntime:
             self._vad_probability = update.vad_probability
             self._vad_speaking = update.vad_speaking
             self._dbfs = update.dbfs if math.isfinite(update.dbfs) else None
+            queued_utterance = False
             for utterance in update.utterances:
-                self._enqueue_utterance_locked(connection, utterance)
+                if self._enqueue_utterance_locked(connection, utterance):
+                    queued_utterance = True
             should_publish_metrics = self._should_publish_metrics_locked()
-        if should_publish_metrics:
-            self._publish_state(force=False)
+        if queued_utterance or should_publish_metrics:
+            self._request_state_publish(force=queued_utterance)
 
     def _handle_heartbeat(
         self,
@@ -902,7 +931,8 @@ class AudioRuntime:
                 )
             connection.last_heartbeat_monotonic = time.monotonic()
             connection.last_heartbeat_at = now_iso()
-            connection.websocket.send_json(
+            self._queue_control_locked(
+                connection,
                 {
                     "type": "audio_heartbeat_ack",
                     "lease_generation": connection.lease_generation,
@@ -931,7 +961,8 @@ class AudioRuntime:
                     "The audio input lease is no longer active.",
                 )
             lease_generation = connection.lease_generation
-            connection.websocket.send_json(
+            self._queue_control_locked(
+                connection,
                 {
                     "type": "audio_stopped",
                     "lease_generation": lease_generation,
@@ -944,7 +975,7 @@ class AudioRuntime:
             ):
                 self._cancel_enrollment_locked()
             self._release_active_locked()
-        self._publish_state(force=True)
+        self._request_state_publish(force=True)
 
     def _handle_device_catalog(
         self,
@@ -1004,22 +1035,22 @@ class AudioRuntime:
             self._device_catalog_client_id = client_id.strip()
             self._input_device_catalog = normalized_input_devices
             self._output_device_catalog = normalized_output_devices
-        self._publish_state(force=True)
+        self._request_state_publish(force=True)
 
     def _enqueue_utterance_locked(
         self,
         connection: AudioConnection,
         utterance: SegmentedUtterance,
-    ) -> None:
+    ) -> bool:
         # 話者未登録中もVADメーターは動かすが、STT以降の会話処理は開始しない。
         if (
             self._enrollment is None
             and self._conversation_input_blocked_reason is not None
         ):
-            return
+            return False
         if len(self._waiting) >= MAX_WAITING_UTTERANCES:
             self._set_paused_locked("queue_full")
-            return
+            return False
         source_client_id = connection.client_id
         if source_client_id is None:
             raise RuntimeError("Active audio connection is missing client_id.")
@@ -1038,8 +1069,8 @@ class AudioRuntime:
         )
         if len(self._waiting) >= MAX_WAITING_UTTERANCES:
             self._set_paused_locked("queue_full")
-        self._condition.notify()
-        self._publish_state(force=True)
+        self._condition.notify_all()
+        return True
 
     def _worker_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -1332,7 +1363,6 @@ class AudioRuntime:
 
     def _watchdog_loop(self) -> None:
         while not self._stop_event.wait(1.0):
-            timed_out: AudioConnection | None = None
             publish = False
             with self._condition:
                 active = self._active_connection
@@ -1342,12 +1372,11 @@ class AudioRuntime:
                     and time.monotonic() - active.last_heartbeat_monotonic
                     >= LEASE_TIMEOUT_SECONDS
                 ):
-                    timed_out = active
-                    self._send_control_locked(active, {
+                    self._queue_control_locked(active, {
                         "type": "audio_error",
                         "code": "audio_lease_timeout",
                         "message": "The audio input lease heartbeat timed out.",
-                    })
+                    }, close_after=True)
                     self._release_active_locked()
                     publish = True
                 if (
@@ -1365,10 +1394,8 @@ class AudioRuntime:
                     self._normal_active_until_monotonic = None
                     self._normal_active_until = None
                     publish = True
-            if timed_out is not None:
-                timed_out.websocket.close()
             if publish:
-                self._publish_state(force=True)
+                self._request_state_publish(force=True)
 
     def _refresh_pause_state_locked(self) -> None:
         active = self._active_connection
@@ -1387,7 +1414,7 @@ class AudioRuntime:
         if reason is None:
             if self._paused_reason is not None:
                 self._paused_reason = None
-                self._send_control_locked(active, {
+                self._queue_control_locked(active, {
                     "type": "audio_resumed",
                     "lease_generation": active.lease_generation,
                 })
@@ -1435,17 +1462,71 @@ class AudioRuntime:
             return "speaker_enrollment_required"
         return None
 
-    def _send_control_locked(self, connection: AudioConnection, payload: dict[str, Any]) -> None:
+    def _queue_control_locked(
+        self,
+        connection: AudioConnection,
+        payload: dict[str, Any],
+        *,
+        done: threading.Event | None = None,
+        close_after: bool = False,
+    ) -> None:
+        if self._stop_event.is_set() or self._connections.get(connection.session_id) is not connection:
+            if done is not None:
+                done.set()
+            return
+        if connection.queued_controls >= MAX_PENDING_CONTROL_MESSAGES:
+            # 予約済みの制御を取り出す送信担当が、詰まった接続を終了させる。
+            connection.control_queue_overflow = True
+            if done is not None:
+                done.set()
+            return
+        connection.queued_controls += 1
+        self._control_queue.append(AudioControl(connection, payload, done, close_after))
+        self._condition.notify_all()
+
+    def _control_sender_loop(self) -> None:
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._control_queue or self._stop_event.is_set())
+                if self._stop_event.is_set():
+                    return
+                control = self._control_queue.popleft()
+                connection = control.connection
+                connection.queued_controls -= 1
+                registered = self._connections.get(connection.session_id) is connection
+                overflow = connection.control_queue_overflow
+            try:
+                if not registered:
+                    continue
+                if overflow:
+                    self._close_control_connection(connection)
+                    debug_log("Audio", f"control_queue_overflow session={connection.session_id}", level="WARNING")
+                    continue
+                connection.websocket.send_json(control.payload)
+                if control.payload["type"] == "audio_started":
+                    with self._condition:
+                        connection.started_generation = control.payload["lease_generation"]
+                if control.close_after:
+                    self._close_control_connection(connection)
+            except OSError as exc:
+                self._close_control_connection(connection)
+                debug_log(
+                    "Audio", f"control_send_failed session={connection.session_id} "
+                    f"type={control.payload['type']} error={type(exc).__name__}", level="WARNING",
+                )
+            finally:
+                if control.done is not None:
+                    control.done.set()
+
+    def _close_control_connection(self, connection: AudioConnection) -> None:
+        with self._condition:
+            publish = self._unregister_connection_locked(connection.session_id)
         try:
-            connection.websocket.send_json(payload)
-        except OSError as exc:
-            # 接続の失敗をそのsessionの終了へ結び付け、共有workerを維持する。
-            debug_log(
-                "Audio", f"control_send_failed session={connection.session_id} "
-                f"type={payload['type']} error={type(exc).__name__}", level="WARNING",
-            )
-            self._unregister_connection_locked(connection.session_id)
             connection.websocket.close()
+        except OSError:
+            pass
+        if publish:
+            self._request_state_publish(force=True)
 
     def _set_paused_locked(self, reason: str) -> None:
         if self._paused_reason == reason:
@@ -1453,7 +1534,7 @@ class AudioRuntime:
         self._paused_reason = reason
         active = self._active_connection
         if active is not None:
-            self._send_control_locked(active, {
+            self._queue_control_locked(active, {
                 "type": "audio_paused",
                 "lease_generation": active.lease_generation,
                 "reason": reason,
@@ -1470,7 +1551,7 @@ class AudioRuntime:
     def _revoke_active_locked(self, reason: str) -> None:
         active = self._active_connection
         if active is not None and active.lease_generation is not None:
-            self._send_control_locked(active, {
+            self._queue_control_locked(active, {
                 "type": "audio_paused",
                 "lease_generation": active.lease_generation,
                 "reason": reason,
@@ -1994,8 +2075,14 @@ class AudioRuntime:
             name="otomekairo-audio-watchdog",
             daemon=True,
         )
+        self._control_thread = threading.Thread(
+            target=self._control_sender_loop,
+            name="otomekairo-audio-control",
+            daemon=True,
+        )
         self._worker_thread.start()
         self._watchdog_thread.start()
+        self._control_thread.start()
 
     def _should_publish_metrics_locked(self) -> bool:
         current = time.monotonic()
@@ -2004,23 +2091,53 @@ class AudioRuntime:
         self._last_metric_publish_monotonic = current
         return True
 
+    def _request_state_publish(self, *, force: bool) -> None:
+        with self._condition:
+            if self._stop_event.is_set():
+                return
+            self._pending_state_publish = force or self._pending_state_publish is True
+            if self._state_publisher_thread is None:
+                self._state_publisher_thread = threading.Thread(
+                    target=self._state_publisher_loop,
+                    name="otomekairo-audio-state",
+                    daemon=True,
+                )
+                self._state_publisher_thread.start()
+            self._condition.notify_all()
+
+    def _state_publisher_loop(self) -> None:
+        while True:
+            with self._condition:
+                self._condition.wait_for(lambda: self._pending_state_publish is not None or self._stop_event.is_set())
+                if self._stop_event.is_set():
+                    return
+                force = self._pending_state_publish is True
+                self._pending_state_publish = None
+            try:
+                self._publish_state(force=force)
+            except Exception as exc:  # noqa: BLE001
+                debug_log("Audio", f"state_publish_failed error={type(exc).__name__}", level="ERROR")
+
     def _publish_state(self, *, force: bool) -> None:
-        snapshot = self.snapshot()
-        fingerprint = json.dumps(
-            snapshot,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-        )
-        with self._lock:
+        # snapshot の順序は維持し、音声取り込み用のロックとは分離する。
+        with self._state_send_lock:
+            if self._stop_event.is_set():
+                return
+            snapshot = self.snapshot()
+            fingerprint = json.dumps(
+                snapshot,
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
             if not force and fingerprint == self._last_published_fingerprint:
                 return
             self._last_published_fingerprint = fingerprint
-        self._service._event_stream_registry.send_to_subscribers(
-            "audio_runtime_state",
-            {
-                "event_id": self._service._next_stream_event_id(),
-                "type": "audio_runtime_state",
-                "data": snapshot,
-            },
-        )
+            self._service._event_stream_registry.send_to_subscribers(
+                "audio_runtime_state",
+                {
+                    "event_id": self._service._next_stream_event_id(),
+                    "type": "audio_runtime_state",
+                    "data": snapshot,
+                },
+            )

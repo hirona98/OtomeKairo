@@ -1271,6 +1271,11 @@ class ServiceConfigResourcesMixin:
                 "The selected conversation display name does not exist.",
             )
 
+        removed_memory_set_ids = tuple(previous_memory_sets.keys() - memory_sets.keys())
+        self._require_memory_sets_idle(removed_memory_set_ids)
+        if removed_memory_set_ids and self.store.has_running_memory_postprocess_jobs(removed_memory_set_ids):
+            raise ServiceError(409, "memory_set_in_use", "The memory set has a running postprocess job.")
+
         # 永続化
         state["selected_persona_id"] = selected_persona_id
         state["selected_memory_set_id"] = selected_memory_set_id
@@ -1505,8 +1510,8 @@ class ServiceConfigResourcesMixin:
     ) -> dict[str, Any]:
         # 認可
         state = self._require_token(token)
-        if entries_key == "memory_sets" and self._memory_set_work_counts.get(entry_id, 0):
-            raise ServiceError(409, "memory_set_in_use", "The memory set has running background work.")
+        if entries_key == "memory_sets":
+            self._require_memory_sets_idle((entry_id,))
         self._delete_resource(
             entries=state[entries_key],
             entry_id=entry_id,
@@ -1521,6 +1526,11 @@ class ServiceConfigResourcesMixin:
         return {
             deleted_key: entry_id,
         }
+
+    def _require_memory_sets_idle(self, memory_set_ids: tuple[str, ...]) -> None:
+        # 集合の使用開始と同じ設定更新ロックを取得した呼び出し元で確認する。
+        if any(self._memory_set_work_counts.get(memory_set_id, 0) for memory_set_id in memory_set_ids):
+            raise ServiceError(409, "memory_set_in_use", "The memory set has running background work.")
 
     def _entries_by_id(self, entries: Any, id_key: str, field_name: str) -> dict[str, dict[str, Any]]:
         if not isinstance(entries, list):
