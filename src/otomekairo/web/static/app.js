@@ -3871,11 +3871,12 @@ function illuminanceControlsEnabled() {
 }
 
 function renderIlluminancePolicy(policy) {
+  const settings = policy ?? { dark_interval_seconds: 3600, dark_lux: 5, bright_lux: 10 };
   element("current-light-enabled").disabled = !picoSensorSource();
   element("current-light-enabled").checked = Boolean(policy);
-  element("current-dark-interval").value = (policy?.dark_interval_seconds ?? 1800) / 60;
-  element("current-dark-lux").value = policy?.dark_lux ?? 10;
-  element("current-bright-lux").value = policy?.bright_lux ?? 30;
+  element("current-dark-interval").value = settings.dark_interval_seconds / 60;
+  element("current-dark-lux").value = settings.dark_lux;
+  element("current-bright-lux").value = settings.bright_lux;
   illuminanceControlsEnabled();
   element("current-light-guidance").replaceChildren(sensorReferenceHint("lux"));
 }
