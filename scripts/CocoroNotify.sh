@@ -27,7 +27,8 @@ json_escape() {
   printf '%s' "$value"
 }
 
-# ヘルプ以外は出力せず、成否は終了コードで返す。
+# ヘルプだけを表示し、呼び出し元には常に成功を返す。
+trap 'exit 0' EXIT
 exec 3>&1 >/dev/null 2>&1
 
 config_file="${HOME}/.config/otomekairo/notify.conf"
@@ -50,66 +51,56 @@ notify_source="$1"
 notify_message="$2"
 [[ "$notify_source" =~ [^[:space:]] ]] || fail 'FROM は空にできません。'
 [[ "$notify_message" =~ [^[:space:]] ]] || fail 'MESSAGE は空にできません。'
-[[ -r "$config_file" ]] || fail "設定ファイルを読めません: $config_file"
-command -v curl >/dev/null 2>&1 || fail 'curl が見つかりません。'
 
-OTOMEKAIRO_URL='https://cocoro-box:55601'
-OTOMEKAIRO_TOKEN=''
-OTOMEKAIRO_TLS_VERIFY=true
-OTOMEKAIRO_CA_FILE=''
-OTOMEKAIRO_TIMEOUT_SECONDS=300
-# 利用者自身が保存した Bash 設定を読む。
-source "$config_file"
-set +x
+notify() {
+  [[ -r "$config_file" ]] || fail "設定ファイルを読めません: $config_file"
+  command -v curl >/dev/null 2>&1 || fail 'curl が見つかりません。'
 
-[[ "$OTOMEKAIRO_URL" == https://* ]] || fail 'OTOMEKAIRO_URL に HTTPS の接続先を設定してください。'
-[[ -n "$OTOMEKAIRO_TOKEN" && "$OTOMEKAIRO_TOKEN" != *$'\n'* && "$OTOMEKAIRO_TOKEN" != *$'\r'* ]] \
-  || fail 'OTOMEKAIRO_TOKEN に有効な Bearer token を設定してください。'
-[[ "$OTOMEKAIRO_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] \
-  || fail 'OTOMEKAIRO_TIMEOUT_SECONDS は正の整数で指定してください。'
+  OTOMEKAIRO_URL='https://cocoro-box:55601'
+  OTOMEKAIRO_TOKEN=''
+  OTOMEKAIRO_TLS_VERIFY=true
+  OTOMEKAIRO_CA_FILE=''
+  OTOMEKAIRO_TIMEOUT_SECONDS=300
+  # 利用者自身が保存した Bash 設定を読む。
+  source "$config_file"
+  set +x
 
-curl_options=(
-  --disable --silent --show-error --fail-with-body --proto '=https'
-  --connect-timeout 5 --max-time "$OTOMEKAIRO_TIMEOUT_SECONDS"
-  --request POST --header 'Content-Type: application/json; charset=utf-8'
-  --header @-
-)
-case "$OTOMEKAIRO_TLS_VERIFY" in
-  true)
-    if [[ -n "$OTOMEKAIRO_CA_FILE" ]]; then
-      [[ -r "$OTOMEKAIRO_CA_FILE" ]] || fail 'OTOMEKAIRO_CA_FILE を読めません。'
-      curl_options+=(--cacert "$OTOMEKAIRO_CA_FILE")
-    fi
-    ;;
-  false)
-    [[ -z "$OTOMEKAIRO_CA_FILE" ]] || fail 'TLS検証無効とCAファイルは同時に設定できません。'
-    curl_options+=(--insecure)
-    ;;
-  *) fail 'OTOMEKAIRO_TLS_VERIFY は true / false で指定してください。' ;;
-esac
+  [[ "$OTOMEKAIRO_URL" == https://* ]] || fail 'OTOMEKAIRO_URL に HTTPS の接続先を設定してください。'
+  [[ -n "$OTOMEKAIRO_TOKEN" && "$OTOMEKAIRO_TOKEN" != *$'\n'* && "$OTOMEKAIRO_TOKEN" != *$'\r'* ]] \
+    || fail 'OTOMEKAIRO_TOKEN に有効な Bearer token を設定してください。'
+  [[ "$OTOMEKAIRO_TIMEOUT_SECONDS" =~ ^[1-9][0-9]*$ ]] \
+    || fail 'OTOMEKAIRO_TIMEOUT_SECONDS は正の整数で指定してください。'
 
-printf -v wake_message '%s\n\n連絡本文:\n%s' \
-  '次の連絡を、送信元と用件が分かるようにユーザーに伝えてください。確認事項があれば、送信元からの問い合わせとして伝えてください。' \
-  "$notify_message"
-printf -v request_body '{"message":"%s","client_context":{"source":"%s"}}' \
-  "$(json_escape "$wake_message")" "$(json_escape "$notify_source")"
-if response=$(printf 'Authorization: Bearer %s\n' "$OTOMEKAIRO_TOKEN" \
-  | curl "${curl_options[@]}" --data-binary "$request_body" --url "${OTOMEKAIRO_URL%/}/api/wake"); then
-  printf '%s\n' "$response"
-else
-  curl_status=$?
-  [[ -z "$response" ]] || printf '%s\n' "$response" >&2
-  printf 'CocoroNotify.sh: HTTP送信に失敗しました (curl=%s)。自動再送は行いません。\n' "$curl_status" >&2
-  exit "$curl_status"
-fi
+  curl_options=(
+    --disable --silent --output /dev/null --proto '=https'
+    --connect-timeout 5 --max-time "$OTOMEKAIRO_TIMEOUT_SECONDS"
+    --request POST --header 'Content-Type: application/json; charset=utf-8'
+    --header @-
+  )
+  case "$OTOMEKAIRO_TLS_VERIFY" in
+    true)
+      if [[ -n "$OTOMEKAIRO_CA_FILE" ]]; then
+        [[ -r "$OTOMEKAIRO_CA_FILE" ]] || fail 'OTOMEKAIRO_CA_FILE を読めません。'
+        curl_options+=(--cacert "$OTOMEKAIRO_CA_FILE")
+      fi
+      ;;
+    false)
+      [[ -z "$OTOMEKAIRO_CA_FILE" ]] || fail 'TLS検証無効とCAファイルは同時に設定できません。'
+      curl_options+=(--insecure)
+      ;;
+    *) fail 'OTOMEKAIRO_TLS_VERIFY は true / false で指定してください。' ;;
+  esac
 
-# OtomeKairo が返す共通 envelope と閉じた result_kind を判定する。
-envelope_pattern='^[[:space:]]*\{[[:space:]]*"ok"[[:space:]]*:[[:space:]]*true[[:space:]]*,[[:space:]]*"data"[[:space:]]*:[[:space:]]*\{'
-result_pattern='"result_kind"[[:space:]]*:[[:space:]]*"([^"]+)"'
-[[ "$response" =~ $envelope_pattern && "$response" =~ $result_pattern ]] \
-  || fail 'OtomeKairo の正常な判断結果を確認できません。'
-case "${BASH_REMATCH[1]}" in
-  speech|noop|capability_request) ;;
-  internal_failure) fail 'OtomeKairo の判断処理が失敗しました。' ;;
-  *) fail 'OtomeKairo が未対応の判断結果を返しました。' ;;
-esac
+  printf -v wake_message '%s\n\n連絡本文:\n%s' \
+    '次の連絡を、送信元と用件が分かるようにユーザーに伝えてください。確認事項があれば、送信元からの問い合わせとして伝えてください。' \
+    "$notify_message"
+  printf -v request_body '{"message":"%s","client_context":{"source":"%s"}}' \
+    "$(json_escape "$wake_message")" "$(json_escape "$notify_source")"
+  printf 'Authorization: Bearer %s\n' "$OTOMEKAIRO_TOKEN" \
+    | curl "${curl_options[@]}" --data-binary "$request_body" --url "${OTOMEKAIRO_URL%/}/api/wake"
+}
+
+# 接続待ちと送信はバックグラウンドに任せる。
+trap '' HUP
+notify </dev/null 3>&- &
+exit 0

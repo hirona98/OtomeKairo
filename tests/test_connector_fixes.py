@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import socket
 import sqlite3
 import subprocess
 import sys
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -183,3 +185,49 @@ def test_cocoro_notify_help_after_config_option_prints_usage() -> None:
     )
     assert result.returncode == 0
     assert "Usage: CocoroNotify.sh" in result.stdout
+
+
+@pytest.mark.parametrize("args", [[], ["--config"], ["--unknown"]])
+def test_cocoro_notify_argument_errors_return_zero_silently(args) -> None:
+    result = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "CocoroNotify.sh"), *args],
+        capture_output=True, timeout=2, check=True,
+    )
+    assert result.stdout == result.stderr == b""
+
+
+def test_cocoro_notify_returns_while_curl_is_still_waiting(tmp_path) -> None:
+    config = tmp_path / "notify.conf"
+    config.write_text("OTOMEKAIRO_TOKEN=fixture-token\nOTOMEKAIRO_TIMEOUT_SECONDS=30\n")
+    curl = tmp_path / "curl"
+    curl.write_text(
+        "#!/usr/bin/env bash\n"
+        'printf "%s\\0" "$@" > "$OTOMEKAIRO_NOTIFY_TEST_DIR/args.tmp"\n'
+        'mv "$OTOMEKAIRO_NOTIFY_TEST_DIR/args.tmp" "$OTOMEKAIRO_NOTIFY_TEST_DIR/args"\n'
+        'for ((attempt = 0; attempt < 200; attempt++)); do\n'
+        '  [[ -e "$OTOMEKAIRO_NOTIFY_TEST_DIR/release" ]] && exit 7\n'
+        "  sleep 0.05\n"
+        "done\n"
+    )
+    curl.chmod(0o755)
+    env = {**os.environ, "OTOMEKAIRO_NOTIFY_TEST_DIR": str(tmp_path),
+           "PATH": os.pathsep.join([str(tmp_path), os.environ["PATH"]])}
+
+    args_path = tmp_path / "args"
+    try:
+        result = subprocess.run(
+            ["bash", str(REPO_ROOT / "scripts" / "CocoroNotify.sh"),
+             "--config", str(config), "Codex", "完了しました。"],
+            env=env, capture_output=True, timeout=2, check=True,
+        )
+        assert result.stdout == result.stderr == b""
+        deadline = time.monotonic() + 3
+        while not args_path.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        args = args_path.read_bytes().decode().split("\0")
+        body = json.loads(args[args.index("--data-binary") + 1])
+        assert body["client_context"]["source"] == "Codex"
+        assert body["message"].endswith("完了しました。")
+        assert args[args.index("--max-time") + 1] == "30"
+    finally:
+        (tmp_path / "release").touch()

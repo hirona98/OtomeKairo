@@ -185,6 +185,7 @@ install -m 0755 scripts/CocoroNotify.sh "$HOME/CocoroNotify.sh"
 
 ~/.config/otomekairo/notify.conf に OTOMEKAIRO_TOKEN を設定する。接続先は OTOMEKAIRO_URL で指定できる。
 第1引数に送信元、第2引数に連絡本文を渡すと、スクリプトがユーザーへの取り次ぎを依頼する。
+送信はバックグラウンドで行い、呼び出し元には接続や応答を待たず終了コード 0 を返す。`OTOMEKAIRO_TIMEOUT_SECONDS` はバックグラウンド送信に適用する。
 
 ~/CocoroNotify.sh Codex '修正が完了しました。'
 
