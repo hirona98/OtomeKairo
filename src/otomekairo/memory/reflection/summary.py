@@ -51,6 +51,7 @@ class MemoryReflectionSummaryMixin:
             "requested_scope_count": 0,
             "succeeded_scope_count": 0,
             "failed_scopes": [],
+            "no_summary_scopes": [],
             "response_errors": [],
             "dirty_scope_count": 0,
             "dirty_reasons": [],
@@ -160,6 +161,7 @@ class MemoryReflectionSummaryMixin:
         memory_actions: list[dict[str, Any]] | None = None,
         affect_state_updates: list[dict[str, Any]] | None = None,
         previous_failed_scopes: list[dict[str, Any]] | None = None,
+        previous_no_summary_scopes: set[tuple[str, str]] | None = None,
         trigger_reasons: list[str] | None = None,
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         persona_context = build_persona_context(
@@ -200,6 +202,7 @@ class MemoryReflectionSummaryMixin:
             memory_actions=memory_actions or [],
             affect_state_updates=affect_state_updates or [],
             previous_failed_scopes=previous_failed_scopes or [],
+            previous_no_summary_scopes=previous_no_summary_scopes,
             trigger_reasons=trigger_reasons or [],
         )
         summary_generation = self._empty_summary_generation()
@@ -317,6 +320,7 @@ class MemoryReflectionSummaryMixin:
         affect_state_updates: list[dict[str, Any]],
         previous_failed_scopes: list[dict[str, Any]],
         trigger_reasons: list[str],
+        previous_no_summary_scopes: set[tuple[str, str]] | None = None,
     ) -> dict[tuple[str, str], list[str]]:
         dirty: dict[tuple[str, str], list[str]] = {}
 
@@ -355,7 +359,9 @@ class MemoryReflectionSummaryMixin:
 
         eligible_scopes = set(episode_groups) | set(memory_groups)
         for scope_type, scope_key in eligible_scopes:
-            if summary_groups.get((scope_type, scope_key)):
+            if summary_groups.get((scope_type, scope_key)) or (
+                previous_no_summary_scopes is not None and (scope_type, scope_key) in previous_no_summary_scopes
+            ):
                 continue
             if not self._should_build_reflective_summary(
                 scope_type=scope_type,
@@ -447,7 +453,15 @@ class MemoryReflectionSummaryMixin:
                 items=payload["summaries"], batch=batch, summary_generation=summary_generation,
                 validator=validate_memory_reflection_summary_item, failure_stage="contract_validation",
             )
-            review_batch = [item for item in batch if item["scope_ref"] in drafts]
+            review_batch = []
+            for item in batch:
+                draft = drafts.get(item["scope_ref"])
+                if draft is None:
+                    continue
+                if draft["summary_text"] is None:
+                    self._record_no_summary(summary_generation, item, reason="no_candidate")
+                else:
+                    review_batch.append(item)
             if not review_batch:
                 continue
             review_pack = build_summary_source_pack(
@@ -477,9 +491,23 @@ class MemoryReflectionSummaryMixin:
                 validator=validate_memory_reflection_summary_review_item,
                 failure_stage="verify_summary_attribution",
             )
-            for scope_ref in reviewed:
-                generated[scope_ref] = drafts[scope_ref]["summary_text"].strip()
+            for item in review_batch:
+                scope_ref = item["scope_ref"]
+                review_item = reviewed.get(scope_ref)
+                if review_item is None:
+                    continue
+                if review_item["memory_worthy"]:
+                    generated[scope_ref] = drafts[scope_ref]["summary_text"].strip()
+                else:
+                    self._record_no_summary(summary_generation, item, reason="not_memory_worthy")
         return generated
+
+    def _record_no_summary(self, trace: dict[str, Any], item: dict[str, Any], *, reason: str) -> None:
+        trace["no_summary_scopes"].append({
+            "scope_type": item["scope_type"],
+            "scope_key": item["scope_key"],
+            "reason": reason,
+        })
 
     def _validated_summary_response_items(
         self, *, items: list[Any], batch: list[dict[str, Any]], summary_generation: dict[str, Any],
@@ -750,7 +778,6 @@ class MemoryReflectionSummaryMixin:
         *,
         episodes: list[dict[str, Any]],
         active_units: list[dict[str, Any]],
-        selected_persona: dict[str, Any],
         mood_state: dict[str, Any],
         affect_states: list[dict[str, Any]],
     ) -> dict[tuple[str, str], dict[str, Any]]:
@@ -782,7 +809,6 @@ class MemoryReflectionSummaryMixin:
                 scope_key=scope_key,
                 scope_episodes=episode_groups.get((scope_type, scope_key), []),
                 scope_units=memory_groups.get((scope_type, scope_key), []),
-                selected_persona=selected_persona,
                 mood_state=mood_state,
                 affect_states=affect_states,
             )
@@ -795,7 +821,6 @@ class MemoryReflectionSummaryMixin:
         scope_key: str,
         scope_episodes: list[dict[str, Any]],
         scope_units: list[dict[str, Any]],
-        selected_persona: dict[str, Any],
         mood_state: dict[str, Any],
         affect_states: list[dict[str, Any]],
     ) -> dict[str, Any]:
@@ -804,12 +829,6 @@ class MemoryReflectionSummaryMixin:
             support_kinds.append("episodes")
         if scope_units:
             support_kinds.append("memory_units")
-
-        persona_context = None
-        if scope_type in {"self", "relationship"}:
-            persona_context = self._reflective_persona_context(selected_persona)
-            if persona_context is not None:
-                support_kinds.append("persona_context")
 
         mood_context = None
         if scope_type == "self":
@@ -832,7 +851,6 @@ class MemoryReflectionSummaryMixin:
             "scope_key": scope_key,
             "scope_label": self._reflective_scope_label(scope_type=scope_type, scope_key=scope_key),
             "support_kinds": support_kinds,
-            "persona_context": persona_context,
             "mood_state": mood_context,
             "affect_state": affect_context,
         }
@@ -1016,9 +1034,6 @@ class MemoryReflectionSummaryMixin:
                 for value in support_kinds
                 if isinstance(value, str) and value
             ]
-        persona_context = support.get("persona_context")
-        if isinstance(persona_context, dict) and persona_context:
-            payload["persona_context"] = persona_context
         mood_context = support.get("mood_state")
         if isinstance(mood_context, dict) and mood_context:
             payload["mood_state"] = mood_context
@@ -1120,12 +1135,6 @@ class MemoryReflectionSummaryMixin:
         if scope_type == "relationship":
             return f"{scope_key} の関係文脈"
         return display_scope_key(scope_key)
-
-    def _reflective_persona_context(self, persona: dict[str, Any]) -> dict[str, Any] | None:
-        return build_persona_context(
-            persona,
-            role="memory_reflection_summary",
-        ).to_summary_payload()
 
     def _reflective_mood_context(self, mood_state: dict[str, Any]) -> dict[str, Any] | None:
         current_vad = mood_state.get("current_vad")

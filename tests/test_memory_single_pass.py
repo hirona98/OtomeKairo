@@ -10,7 +10,9 @@ from otomekairo.defaults import build_default_state
 from otomekairo.llm.client import LLMClient
 from otomekairo.llm.contracts import LLMError, validate_memory_interpretation_contract
 from otomekairo.memory.consolidator import MemoryConsolidator
+from otomekairo.memory.drive_state import drive_persona_key
 from otomekairo.memory.utils import build_memory_unit_semantic_text, source_text_hash
+from otomekairo.service.app import OtomeKairoService
 from otomekairo.store.file_store import FileStore
 from otomekairo.store.memory_links import MemoryWriteConflictError
 
@@ -44,7 +46,7 @@ def interpretation():
             "confidence_hint": "high",
         }],
         "episode_affects": [deepcopy(SELF_CONCERN), deepcopy(RELATIONSHIP_CARE)],
-        "correction_status": "no_correction", "selected_targets": [],
+        "drive_updates": [], "correction_status": "no_correction", "selected_targets": [],
     }
 
 
@@ -592,3 +594,110 @@ def test_assistant_example_cannot_be_saved_by_calling_it_a_relationship_inferenc
     assert trace['turn_consolidation_status'] == 'succeeded'
     assert trace['memory_action_count'] == 0
     assert completion.call_count == 2
+
+
+def test_interest_is_available_at_turn_commit_and_keeps_appointment_processing_separate(turn):
+    consolidator, store, arguments, completion = turn
+    state = arguments["state"]
+    memory_set_id = state["selected_memory_set_id"]
+
+    def load_interests(at=CURRENT_TIME):
+        return store.list_drive_states(
+            memory_set_id=memory_set_id, current_time=at, limit=3,
+            persona_key=drive_persona_key(state), kinds=("interest",),
+        )
+
+    def consolidate(updates, *, expected_calls):
+        payload = interpretation()
+        payload["candidate_memory_units"] = []
+        payload["drive_updates"] = updates
+        completion.reset_mock()
+        completion.return_value = provider_response(payload)
+        trace, _ = consolidator.consolidate_turn(**arguments)
+        assert completion.call_count == expected_calls
+        assert trace["reflective_consolidation"]["started"] is False
+        return trace["turn_drive_state_update"]
+
+    def advance(at, cycle_id):
+        events = [{**event, "event_id": store.allocate_id("event"),
+                   "cycle_id": cycle_id, "created_at": at} for event in arguments["events"]]
+        store.append_events(events=events)
+        arguments.update(cycle_id=cycle_id, finished_at=at, events=events)
+        arguments["memory_context"]["person_utterances"] = []
+
+    template = {
+        "operation": "create", "drive_id": None,
+        "focus_scope_type": "relationship", "focus_scope_key": "self|person:test",
+        "summary_text": "次の機会に友人の体調が落ち着いたか気にかけたい。",
+        "salience": 0.91, "evidence_refs": ["event:input"],
+    }
+    invalid = {**template, "focus_scope_key": "self|person:unknown"}
+    invalid_shape = {**template, "subject_hint": "person:unknown"}
+    update = consolidate([template, invalid, invalid_shape], expected_calls=1)
+    assert [item["item_index"] for item in update["rejected"]] == [1, 2]
+    assert update["applied"] == [{
+        "operation": "create", "drive_id": load_interests()[0]["drive_id"], "evidence_refs": ["event:input"],
+    }]
+    interest, = load_interests()
+    assert interest["summary_text"] == template["summary_text"]
+    assert interest["expires_at"] == "2026-10-19T09:00:00+09:00"
+    assert interest["supporting_episode_id"]
+    assert load_interests("2026-10-19T09:00:00+09:00") == []
+
+    consolidate([template], expected_calls=1)
+    assert load_interests() == [interest]
+
+    # 旧要約系の行は、読み取りの時点で除外される。
+    with store.memory_store._memory_db() as conn:
+        store.memory_store._insert_drive_state(conn, {
+            **interest, "drive_id": "drive:old-summary", "drive_kind": "relationship_attunement",
+        })
+    store.replace_commitment_drive_states(memory_set_id=memory_set_id, drive_states=[])
+    assert load_interests() == [interest]
+    assert store.list_drive_states(
+        memory_set_id=memory_set_id, current_time=CURRENT_TIME, limit=3,
+        persona_key=drive_persona_key(state),
+    ) == [interest]
+
+    different_persona = deepcopy(state)
+    different_persona["personas"][state["selected_persona_id"]]["persona_prompt"] += "\n静かに話す。"
+    assert store.list_drive_states(
+        memory_set_id=memory_set_id, current_time=CURRENT_TIME, limit=3,
+        persona_key=drive_persona_key(different_persona),
+    ) == []
+
+    service = OtomeKairoService(store.root_dir)
+    state["periodic_thought_topics"] = []
+    assert service._list_current_drive_states(state=state, current_time=CURRENT_TIME) == []
+    assert len(service._list_current_drive_states(
+        state=state, current_time=CURRENT_TIME, include_interests=True,
+    )) == 1
+    assert not service._has_direct_autonomous_initiative_entry(state=state, current_time=CURRENT_TIME)
+    assert not service._has_autonomous_initiative_context(state=state, current_time=CURRENT_TIME)
+
+    advance("2026-10-17T10:00:00+09:00", "cycle:interest-refresh")
+    update_item = {
+        **template, "operation": "update", "drive_id": interest["drive_id"],
+        "focus_scope_type": None, "focus_scope_key": None,
+    }
+    assert consolidate([update_item], expected_calls=1)["result_status"] == "rejected"
+    assert load_interests() == [interest]
+    assert consolidate([], expected_calls=1)["result_status"] == "no_change"
+    assert load_interests() == [interest]
+    assert consolidate([
+        {**update_item, "evidence_refs": [arguments["events"][2]["event_id"]]},
+    ], expected_calls=1)["result_status"] == "rejected"
+    assert load_interests() == [interest]
+    assert consolidate([
+        {**update_item, "evidence_refs": [arguments["events"][0]["event_id"]]},
+    ], expected_calls=1)["result_status"] == "updated"
+    refreshed, = load_interests()
+    assert refreshed["drive_id"] == interest["drive_id"]
+    assert refreshed["expires_at"] == "2026-10-19T10:00:00+09:00"
+
+    advance("2026-10-17T11:00:00+09:00", "cycle:interest-end")
+    assert consolidate([{
+        **update_item, "operation": "end", "summary_text": None, "salience": None,
+        "evidence_refs": [arguments["events"][0]["event_id"]],
+    }], expected_calls=1)["result_status"] == "updated"
+    assert load_interests() == []

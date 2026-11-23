@@ -722,6 +722,7 @@ def _autonomous_step_evidence_instruction() -> str:
         + _current_self_response_instruction()
         + _observation_certainty_instruction()
         + _current_expression_evidence_instruction()
+        + _interest_grounding_instruction()
         + _speech_evidence_instruction()
         + "自律作業の本文は run の目的・固定した判断起点・今回の run_update と transition に対応させます。受領、待機、実行、結果報告の段階に沿って本文を作ります。"
         "今回の目的は実行内容の根拠であり、人物の過去の性質を補う根拠とは分けます。"
@@ -814,13 +815,14 @@ def build_memory_reflection_summary_review_messages(
     return [
         {"role": "system", "content": (
             "内部処理 role `memory_reflection_summary_review` として内省要約の保存前の照合を担当します。\n"
-            "summary_candidates の各本文を scopes と source_events に照合し、各 scope_ref について supported、scope_supported、短い reason_summary を返してください。\n"
+            "summary_candidates の各本文を scopes と source_events に照合し、各 scope_ref について supported、scope_supported、memory_worthy、短い reason_summary を返してください。\n"
             "supported は本文の主張が元の根拠に裏付けられるか、scope_supported はその本文を scope_key が示す対象に帰属する記憶として保存できるかを、それぞれ独立に判定します。内容が事実でも人物を同定できなければ scope_supported=false としてください。\n"
             "候補本文の主張が誰についてのものかを、元の発言の話者・対象、記憶の subject_ref と条件へ対応させます。本人の説明、第三者への言及、自己の発言や解釈を区別してください。\n"
             "候補は scope_key が示す対象に帰属する記憶として保存されます。本文に対象名がなくても、その scope の対象についての理解として裏付けられるかを照合してください。人物未特定の観測を一般的に言い換えただけの本文も、特定人物の scope に保存する根拠にはならないため supported=false としてください。\n"
             "候補本文が自己の方針・感情を別人の性質として読ませる場合、本文自体で主語が曖昧な場合、人物不明の観測を対象人物に帰属させる場合は supported=false とします。scope_key と subject_ref は整理先として読み、元の発言や観測から人物との対応を確認してください。\n"
+            "memory_worthy は、一次経験から得た継続的な理解を本文が含む場合に true とします。関係では相手の好み、合意、境界、共有した継続テーマや関係の変化を一次資料に照合します。普段の人格や口調を用いた記録だけの場合は false とします。帰属や根拠の不足は supported と scope_supported で表します。\n"
             "推測は推測のまま、時点や不確実性を保っているかも照合します。裏付けが成立する本文だけ supported=true としてください。人格・気分・感情は本人の発言の裏付けに用いません。\n"
-            "候補を修正せず照合結果だけをJSONで返します。トップレベルは reviews、各要素は scope_ref、reason_summary、supported、scope_supported だけを持ち、候補の全 scope_ref をそれぞれちょうど1件ずつ返してください。"
+            "候補を修正せず照合結果だけをJSONで返します。トップレベルは reviews、各要素は scope_ref、reason_summary、supported、scope_supported、memory_worthy を持ち、候補の全 scope_ref をそれぞれちょうど1件ずつ返してください。"
         )},
         {"role": "user", "content": _format_named_json_prompt_payload(
             "SOURCE_PACK", _with_persona_context(source_pack, persona_context),
@@ -935,7 +937,7 @@ def build_memory_interpretation_repair_prompt(validation_error: str) -> str:
         "前回の出力は memory_interpretation 契約を満たしていませんでした。\n"
         f"validator_error: {validation_error}\n"
         "元の一次資料を再確認し、主張の支持と保存先を見直して JSON オブジェクト 1 個を返してください。支持できる主張に絞り、今回の経験に留まる内容は episode に記録してください。\n"
-        "トップレベルキーは episode, candidate_memory_units, episode_affects, correction_status, selected_targets です。\n"
+        "トップレベルキーは episode, candidate_memory_units, episode_affects, drive_updates, correction_status, selected_targets です。\n"
         "target_candidates が無いときは correction_status=no_correction、selected_targets=[] にしてください。\n"
         "episode には episode_type, episode_series_id, primary_scope_type, primary_scope_key, summary_text, outcome_text, open_loops, salience だけを入れてください。\n"
         "candidate_memory_units の各要素には memory_type, scope, subject_hint, predicate_hint, object_hint, qualifiers_hint, summary_text, evidence_text, grounding, confidence_hint だけを入れてください。\n"
@@ -949,6 +951,8 @@ def build_memory_interpretation_repair_prompt(validation_error: str) -> str:
         "episode_affects[].intensity と episode_affects[].confidence は 0.0 以上 1.0 以下の JSON number です。文字列、引用符付き数値、low/medium/high、百分率は禁止です。\n"
         "同じ target_scope_type, target_scope_key, affect_label の組み合わせを重複して返してはいけません。\n"
         "episode_affects は最大 4 件までです。\n"
+        + _drive_updates_instruction()
+        + "\n"
         "candidate_memory_units[].scope は self, entity, topic, relationship, world の 5 個の文字列だけを使ってください。\n"
         "candidate_memory_units[].scope に topic:<key>, entity:<key>, relationship:<key>, ai, agent, meta_communication, relation:default を使ってはいけません。\n"
         "candidate_memory_units[].subject_hint は null にしないでください。\n"
@@ -1346,6 +1350,10 @@ def _build_decision_system_prompt(*, comparison_scope: str = "full") -> str:
     return _render_prompt_sections(*sections)
 
 
+def _interest_grounding_instruction() -> str:
+    return "drive_state_summary の interest は今しばらくの関心を表します。今回の観測・依頼・作業に関係する場合に判断の重み付けへ使い、事実・共有可否・能力実行の根拠はそれぞれ対応する資料と条件で確かめます。\n"
+
+
 def _decision_evidence_section(comparison_scope: str) -> str:
     body = (
         _person_reference_instruction()
@@ -1355,6 +1363,7 @@ def _decision_evidence_section(comparison_scope: str) -> str:
         + _decision_recall_evidence_rules()
         + _observation_certainty_instruction()
         + _current_expression_evidence_instruction()
+        + _interest_grounding_instruction()
     )
     if comparison_scope != "outward_speech":
         body += _autonomous_run_evidence_instruction()
@@ -2036,12 +2045,31 @@ def _memory_grounding_instruction() -> str:
     )
 
 
+def _drive_updates_instruction() -> str:
+    return (
+        "drive_updates は一次経験を受けて今しばらく自己が何を気にかけたいかの形成・更新・終了です。"
+        "当回の本人発話・観測・実行結果から、何を、なぜ今、次の判断にも持ち越すのかを読みます。"
+        "普段の人柄や相手との距離感、その場の返答や感情は、その回の経験として episode に残します。"
+        "志向に変化がない場合は [] にします。\n"
+        "各項目は operation, drive_id, focus_scope_type, focus_scope_key, summary_text, salience, evidence_refs を持ちます。"
+        "create は drive_id を null にして正規化済みの対象を指定します。"
+        "update と end は memory_context.active_drives の同じ志向の drive_id を使い、scope の2項目を null にします。"
+        "同じIDは一回だけ指定し、同じ志向は既存IDを使います。create は最大3件です。"
+        "create と update の summary_text は対象と向きを示す短い一文、salience は0〜1の数値です。"
+        "update は新しい一次資料で同じ志向が前進・持続すると判断したとき、end は終結・解消・訂正が当回の資料で示されたときに選びます。"
+        "end の summary_text と salience は null です。"
+        "evidence_refs は当回の一次資料を含む重複のない memory_context.evidence_sources の参照です。"
+    )
+
+
 def _build_memory_interpretation_system_prompt() -> str:
     return (
         "内部処理 role `memory_interpretation` として、今回の経験を episode、継続理解の候補、瞬間的な感情、訂正選定へまとめます。\n"
         "入力の persona_context は解釈する自己の基底です。input_text / speech_text / decision / memory_context / target_candidates は出所を保って読む資料です。\n"
-        "出力は schema に従う JSON object 1個です。episode, candidate_memory_units, episode_affects, correction_status, selected_targets を返します。\n"
+        "出力は schema に従う JSON object 1個です。episode, candidate_memory_units, episode_affects, drive_updates, correction_status, selected_targets を返します。\n"
         + _memory_grounding_instruction()
+        + "\n"
+        + _drive_updates_instruction()
         + "\n"
         "episode は誰が何を述べた・行った経験かを原資料の時点と確かさに沿って記述します。本人の質問と自己の例示、予定と完了を区別し、その場限りの作業、感情、関心、接し方も episode に残します。\n"
         "候補メモは、資料が支持する継続的な好み・役割・習慣・生活状況、または履行すべき約束を表します。その場の出来事の重要さと、主張そのものの継続性を分けます。候補がない回は空配列で構いません。\n"
@@ -2074,7 +2102,7 @@ def _build_memory_reflection_summary_system_prompt() -> str:
         "source pack にある各 scope_ref に対応する項目を、それぞれちょうど 1 件ずつ返してください。各項目は対応する scope の根拠から要約してください。\n"
         f"summary_text は簡潔に、{MAX_MEMORY_REFLECTION_SUMMARY_LENGTH} 文字以内、改行なしで返してください。\n"
         "渡された evidence pack の外を推測で埋めないでください。\n"
-        "単発出来事の説明ではなく、反復して見えている傾向として要約してください。\n"
+        "積み重ねた経験から見えた継続的な理解を要約してください。関係については具体的な好み、合意、境界、共有テーマ、変化を採ります。普段の人格や口調を示す記録しかない場合や、残す理解がない場合は summary_text を null にしてください。\n"
         "summary_status_candidate=inferred のときは断定しすぎず、confirmed のときも過剰な人格断定は避けてください。\n"
         "persona_context の人格全体に基づき、この role の問いと出力契約に従って処理してください。episodes と memory_units を根拠の中心にしてください。\n"
         "memory_units の subject_ref、scope、qualifiers を主張の対象と条件として読み、source_event_refs で共有表 source_events の元イベントへ対応させてください。episodes の primary_scope と source_participant_refs は整理対象と参加者であり、各発言の話者は元イベントの speaker_ref と role で確かめてください。\n"

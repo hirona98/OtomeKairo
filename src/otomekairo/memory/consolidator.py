@@ -5,9 +5,12 @@ from typing import Any
 
 from otomekairo.llm.client import LLMClient
 from otomekairo.llm.contexts import build_persona_context
+from otomekairo.llm.contracts import known_person_refs_from_context
 from otomekairo.memory.actions import MemoryActionResolver
 from otomekairo.memory.correction import MemoryCorrectionReconciler
+from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND, drive_persona_key
 from otomekairo.memory.grounding import grounded_candidate, memory_evidence_sources
+from otomekairo.memory.interest import prepare_interest_updates
 from otomekairo.memory.reflection.consolidator import ReflectiveConsolidator
 from otomekairo.memory.utils import clamp_score, merged_event_ids, normalized_text_list, now_iso, optional_text
 from otomekairo.memory.vector import MemoryVectorIndexer
@@ -77,6 +80,15 @@ class MemoryConsolidator:
             memory_context=memory_context,
             events=events,
         )
+        persona_key = drive_persona_key(state)
+        active_drives = self.store.list_drive_states(
+            memory_set_id=selected_memory_set_id, current_time=finished_at,
+            persona_key=persona_key, kinds=(INTEREST_DRIVE_KIND,), limit=DRIVE_MAX_ACTIVE,
+        )
+        interpretation_context["active_drives"] = [
+            {key: drive[key] for key in ("drive_id", "focus_scope_type", "focus_scope_key", "summary_text")}
+            for drive in active_drives
+        ]
         evidence_sources = memory_evidence_sources(
             input_text=input_text, speech_text=speech_payload["speech_text"] if speech_payload else None,
             decision=decision, memory_context=interpretation_context,
@@ -152,12 +164,31 @@ class MemoryConsolidator:
             for episode_affect in interpretation["episode_affects"]
         ]
 
+        interest_updates, rejected_interests = prepare_interest_updates(
+            updates=interpretation.get("drive_updates"),
+            active_drives=active_drives,
+            evidence_sources=evidence_sources,
+            episode=episode,
+            person_refs=known_person_refs_from_context(interpretation_context),
+        )
+        if interest_updates and drive_persona_key(self.store.read_state()) != persona_key:
+            rejected_interests.extend(
+                {"item_index": item["item_index"], "reason": "選択中の人格が変更されました。"}
+                for item in interest_updates
+            )
+            interest_updates = []
+
         # 永続化
         affect_persist_result = self.store.persist_turn_consolidation(
             episode=episode,
             memory_actions=memory_actions,
             episode_affects=episode_affects,
             recall_hint=recall_hint,
+            interest_update_plan={
+                "persona_key": persona_key,
+                "updates": interest_updates,
+                "rejected": rejected_interests,
+            },
         )
 
         # 結果
@@ -193,6 +224,7 @@ class MemoryConsolidator:
                     for affect in episode_affects
                 ],
                 "mood_state_update": affect_persist_result["mood_state_update"],
+                "turn_drive_state_update": affect_persist_result["turn_drive_state_update"],
                 "affect_state_updates": affect_persist_result["affect_state_updates"],
                 "memory_link_update": affect_persist_result["memory_link_update"],
                 "entity_registry_update": affect_persist_result["entity_registry_update"],

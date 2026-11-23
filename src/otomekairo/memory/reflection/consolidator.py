@@ -139,7 +139,6 @@ class ReflectiveConsolidator(
             scope_support_index = self._build_reflective_scope_support_index(
                 episodes=episodes,
                 active_units=active_units,
-                selected_persona=selected_persona,
                 mood_state=mood_state,
                 affect_states=affect_states,
             )
@@ -164,6 +163,7 @@ class ReflectiveConsolidator(
                 memory_actions=memory_actions,
                 affect_state_updates=affect_state_updates,
                 previous_failed_scopes=previous_failed_scopes,
+                previous_no_summary_scopes=self.store.list_reflection_scopes_without_summary(memory_set_id),
                 trigger_reasons=trigger_reasons,
             )
             reflection_actions.extend(summary_actions)
@@ -215,7 +215,6 @@ class ReflectiveConsolidator(
                 memory_set_id=memory_set_id,
                 finished_at=finished_reflection_at,
                 selected_persona=selected_persona,
-                mood_state=mood_state,
                 affect_states=affect_states,
                 scope_support_index=scope_support_index,
                 summary_update_index=summary_update_index,

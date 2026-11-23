@@ -137,6 +137,7 @@ class ServiceInputLoggingMixin:
             correction = memory_trace.get("correction_reconciliation") or {}
             reflective = memory_trace.get("reflective_consolidation") or {}
             drive_update = memory_trace.get("drive_state_update") or {}
+            turn_drive_update = memory_trace.get("turn_drive_state_update") or {}
             message = (
                 f"{self._short_cycle_id(cycle_id)} status={status} "
                 f"episode={memory_trace.get('episode_id') or '-'} "
@@ -148,6 +149,8 @@ class ServiceInputLoggingMixin:
             message += f" correction={correction.get('result_status', 'unknown')}"
             message += f" reflection={reflective.get('result_status', 'unknown')}"
             message += f" drive={drive_update.get('result_status', 'unknown')}"
+            if turn_drive_update:
+                message += f" interest={turn_drive_update['result_status']}"
             level = "INFO"
 
         # 送出

@@ -224,6 +224,7 @@ response:
 `current_state.foreground_world_states` は現在有効な `world_state` の前景 snapshot を返す。
 `activity_contexts` は人物参照ごとの現在活動を配列で返す。
 `drive_states`、`autonomous_runs`、`ongoing_action`、`mood_state`、`affect_states` は、自己を構成する内部状態の確認用 snapshot である。
+`current_state.drive_states` は、現在有効な `interest / follow_through / resume_when_ready` の上位3件を返す。`interest` には対象・本文・採用した一次資料の参照・期限を含む。意味と寿命は [判断と行動](../runtime/判断と行動.md#志向状態drive_state) を正とする。
 `current_state.entity_registry` は、選択中 `memory_set` の固有対象正規化を確認する compact snapshot である。
 `current_state.entity_registry` は `entity_ref / entity_type / display_name / aliases / first_seen_at / last_seen_at / confidence / salience / evidence_event_count / supporting_memory_unit_count` を返す。
 `current_state.entity_registry` は読み取り専用であり、対象の性格、好み、属性、関係本文を含めない。

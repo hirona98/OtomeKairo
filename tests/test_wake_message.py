@@ -7,6 +7,7 @@ import pytest
 from otomekairo.observations.acquisition import ObservationAcquisition
 from otomekairo.http_server import OtomeKairoHandler
 from otomekairo.llm.client import LLMError
+from otomekairo.memory.drive_state import drive_persona_key
 from otomekairo.service.app import OtomeKairoService
 from otomekairo.service.common import ServiceError
 from otomekairo.service.input.mixin import ServiceInputMixin
@@ -244,3 +245,37 @@ def test_request_marker_is_only_valid_for_wake():
             input_text="定期思考。", trigger_kind="background_thinking",
             interaction_context=None, is_api_request=True,
         )
+
+
+def test_interest_reaches_a_started_wake_without_an_extra_decision(tmp_path):
+    service = OtomeKairoService(tmp_path)
+    state = service.store.read_state()
+    state["console_access_token"] = "test-token"
+    for preset in state["model_presets"].values():
+        preset["model"] = "mock"
+    memory_set_id = state["selected_memory_set_id"]
+    state["memory_sets"][memory_set_id]["embedding"]["model"] = "mock"
+    service.store.write_state(state)
+    request = {"message": "今の状態で、伝える必要があることがあれば短く知らせて。"}
+    generate_decision = service.llm.generate_decision
+
+    with patch.object(type(service.llm), "generate_decision", wraps=generate_decision) as generate:
+        baseline = service.trigger_wake("test-token", request)
+        assert baseline["result_kind"] == "noop"
+        assert generate.call_count == 1
+        assert not generate.call_args.kwargs["context"].drive_state_summary
+        generate.reset_mock()
+
+        drive_id = service.store.allocate_id("drive")
+        with service.store.memory_store._memory_db() as conn:
+            service.store.memory_store._insert_drive_state(conn, {
+                "drive_id": drive_id, "memory_set_id": memory_set_id, "drive_kind": "interest",
+                "persona_key": drive_persona_key(state), "summary_text": "次の機会に作業環境の変化を気にかけたい。",
+                "focus_scope_type": "self", "focus_scope_key": "self", "salience": 0.95,
+                "updated_at": service._now_iso(), "expires_at": "2040-01-01T00:00:00+09:00",
+            })
+        with_interest = service.trigger_wake("test-token", request)
+
+        assert with_interest["result_kind"] == baseline["result_kind"]
+        assert generate.call_count == 1
+        assert [item["drive_id"] for item in generate.call_args.kwargs["context"].drive_state_summary] == [drive_id]

@@ -397,6 +397,19 @@ def memory_interpretation_response_format() -> dict[str, Any]:
                     "maxItems": 4,
                     "items": _episode_affect_schema(),
                 },
+                "drive_updates": {
+                    "type": "array",
+                    "maxItems": 6,
+                    "items": closed_object({
+                        "operation": string_enum({"create", "update", "end"}),
+                        "drive_id": nullable({"type": "string"}),
+                        "focus_scope_type": nullable({"type": "string"}),
+                        "focus_scope_key": nullable({"type": "string"}),
+                        "summary_text": nullable({"type": "string"}),
+                        "salience": nullable({"type": "number", "minimum": 0, "maximum": 1}),
+                        "evidence_refs": string_array(min_items=1),
+                    }),
+                },
                 "correction_status": string_enum(MEMORY_CORRECTION_STATUS_VALUES),
                 "selected_targets": {
                     "type": "array",
@@ -424,7 +437,7 @@ def memory_reflection_summary_response_format() -> dict[str, Any]:
                     "items": closed_object(
                         {
                             "scope_ref": {"type": "string"},
-                            "summary_text": {"type": "string"},
+                            "summary_text": nullable({"type": "string"}),
                         }
                     ),
                 }
@@ -441,6 +454,7 @@ def memory_reflection_summary_review_response_format() -> dict[str, Any]:
             "reason_summary": {"type": "string"},
             "supported": {"type": "boolean"},
             "scope_supported": {"type": "boolean"},
+            "memory_worthy": {"type": "boolean"},
         })}}),
     )
 

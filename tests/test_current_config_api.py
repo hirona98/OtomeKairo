@@ -39,8 +39,12 @@ class CurrentConfigApiTests(unittest.TestCase):
         with (
             patch.object(service, "_clear_pending_intent_candidates", create=True),
             patch.object(service, "_reload_audio_runtime_settings", create=True),
+            patch.object(service.store, "clear_interest_drive_states", create=True) as clear_interests,
         ):
             service.replace_persona("token", persona["persona_id"], persona)
+            clear_interests.assert_called_once_with(memory_set_ids=list(service.store.read_state()["memory_sets"]))
+            service.replace_persona("token", persona["persona_id"], persona)
+            self.assertEqual(clear_interests.call_count, 1)
 
         self.assertEqual(service.get_persona("token", persona["persona_id"])["persona"], persona)
         self.assertEqual(service.get_config("token")["selected_persona"], persona)

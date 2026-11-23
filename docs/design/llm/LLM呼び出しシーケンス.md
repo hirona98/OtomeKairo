@@ -130,15 +130,15 @@ sequenceDiagram
     Note over C,D: 会話参加者の登録も、この区間で別途保存<br>（entity_registry・entity_aliases）
 
     Note over C,D: 5. 同期の記憶統合（consolidate_turn）
-    C->>L: 保存する経験・記憶・感情・訂正を解釈<br>（memory_interpretation）
-    L-->>C: エピソード・採用する記憶候補・感情・訂正選定
+    C->>L: 保存する経験・記憶・感情・志向・訂正を解釈<br>（memory_interpretation）
+    L-->>C: エピソード・採用する記憶候補・感情・志向の更新・訂正選定
     Note over C,D: コードで出力形式・参照・数値範囲を検証<br>訂正後の状態を基に通常更新を組み立てる
     loop 構造条件を通った意味比較の入力バッチごと
         C->>E: 候補群と未キャッシュの比較対象を一括で埋め込み
         E-->>C: 比較用ベクトル
     end
-    C->>D: エピソード・訂正と通常の記憶更新・revision<br>・記憶間リンク・感情・mood を保存
-    D-->>C: 保存完了（episodes・memory_units・revisions<br>・memory_links・episode_affects・mood_state）
+    C->>D: エピソード・訂正と通常の記憶更新・revision<br>・記憶間リンク・感情・mood・志向を保存
+    D-->>C: 保存完了（episodes・memory_units・revisions<br>・memory_links・episode_affects・mood_state・drive_states）
     opt 人物・対象の登録を更新する
         C->>D: 記憶からの人物・対象の登録を保存（entity_registry など）
         D-->>C: 保存完了
@@ -151,7 +151,7 @@ sequenceDiagram
     Note over C,D: サイクル結果を返却（発話する場合は生成済みの本文を返す）
 ```
 
-`input_interpretation` は、観測説明・意味上の変化・想起方針・回答根拠契約を 1 回で返す。同期の記憶統合も `memory_interpretation` の **1 回の生成 API** で、記憶の採否、エピソード、感情、訂正対象を決める。出力の形式・参照・数値範囲はコードで検証する。
+`input_interpretation` は、観測説明・意味上の変化・想起方針・回答根拠契約を 1 回で返す。同期の記憶統合も `memory_interpretation` の **1 回の生成 API** で、記憶の採否、エピソード、感情、志向の更新、訂正対象を決める。出力の形式・参照・数値範囲はコードで検証する。
 保存前の意味比較に使う Embedding と、保存後に検索索引へ反映する Embedding［図 5］は別の呼び出しである。
 意味比較の対象条件は [記憶更新の比較キー](../memory/記憶更新と再整理.md#比較キー)、検索入力の一括化は [意味検索用索引](../memory/想起と判断.md#意味検索用索引)、バッチ実行単位は [LLM補助契約共通](LLM補助契約共通.md#embedding-のバッチ実行) を参照する。
 思考前観測と人物報告は、統合入力解釈後の同じ状態更新段階へ集める。画像取得ごと、想起後に同じ状態生成を繰り返さない。
@@ -390,7 +390,7 @@ sequenceDiagram
 
 ## 図 5: 記憶の後処理 — 索引同期と内省
 
-入口は保存済みの `memory_postprocess_job`。
+入口は保存済みの `memory_postprocess_job`。当回の経験から生じた志向は、図 1・4 のターン記憶統合でエピソードと同時に保存する。
 **同期の記憶保存後に開始できる処理であり、サイクル結果の返却とは完了順が固定されない。**
 ジョブの開始、各データの更新、ジョブの終了は、それぞれ別に保存する。
 
@@ -419,7 +419,11 @@ sequenceDiagram
         D-->>C: 保存完了
         loop 要約を生成する対象範囲のバッチごと（最大6 scope）
             C->>L: 内省による集約要約を生成<br>（memory_reflection_summary）
-            L-->>C: バッチ内の各 scope の集約要約
+            L-->>C: バッチ内の各 scope の集約要約または null
+            opt 照合対象の本文がある
+                C->>L: 集約要約の根拠・帰属・保存価値を照合（memory_reflection_summary_review）
+                L-->>C: 保存判定
+            end
         end
         loop 生成済み要約ごと、記憶への反映に意味比較が必要な場合
             C->>E: 要約候補と未キャッシュの比較対象を埋め込み
@@ -435,7 +439,7 @@ sequenceDiagram
             C->>D: ベクトル索引を保存（vector_index_entries）
             D-->>C: 保存完了
         end
-        C->>D: 志向状態を更新・保存（drive_states）
+        C->>D: 約束の履行・再開に関わる状態を更新（drive_states）
         D-->>C: 保存完了
         C->>D: 内省の実行結果を保存（reflection_runs）
         D-->>C: 保存完了

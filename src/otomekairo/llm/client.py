@@ -1121,7 +1121,11 @@ class LLMClient:
 
         def validate_interpretation(payload):
             validate_memory_interpretation_contract(payload)
-            validate_known_person_references(payload, person_refs=known_person_refs_from_context(memory_context))
+            # 志向の契約違反はターン記憶の再生成を起動せず、保存前に項目単位で扱う。
+            validate_known_person_references(
+                {key: value for key, value in payload.items() if key != "drive_updates"},
+                person_refs=known_person_refs_from_context(memory_context),
+            )
             for candidate in payload["candidate_memory_units"]:
                 try:
                     validate_memory_grounding(candidate, memory_context["evidence_sources"])
@@ -1215,7 +1219,7 @@ class LLMClient:
             ),
             validator=validate_memory_reflection_summary_review_contract,
             repair_prompt_builder=lambda error: (
-                "同じ候補と根拠について reviews 配列のJSONを返してください。各項目は scope_ref、supported、scope_supported、reason_summary を持ちます。\n"
+                "同じ候補と根拠について reviews 配列のJSONを返してください。各項目は scope_ref、supported、scope_supported、memory_worthy、reason_summary を持ちます。\n"
                 f"validator_error: {error}"
             ),
             failure_message="内省要約の帰属・根拠照合に失敗しました。",

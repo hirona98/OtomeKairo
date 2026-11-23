@@ -921,11 +921,14 @@ class ServiceInputPipelineMixin:
             ),
             current_time=started_at,
         )
-        drive_state_summary = self._summarize_drive_states(
+        commitment_drive_state_summary = self._summarize_drive_states(
             self._list_current_drive_states(
                 state=state,
                 current_time=started_at,
             )
+        )
+        drive_state_summary = self._summarize_drive_states(
+            self._list_current_drive_states(state=state, current_time=started_at, include_interests=True)
         )
         if precomputed_states is None:
             precomputed_states = self._refresh_observation_states(
@@ -970,7 +973,7 @@ class ServiceInputPipelineMixin:
             recent_turns=recent_turns,
             trigger_kind=trigger_kind,
             client_context=client_context,
-            drive_state_summary=drive_state_summary,
+            drive_state_summary=commitment_drive_state_summary,
             foreground_world_state=foreground_world_state,
             activity_context=activity_context,
             ongoing_action_summary=ongoing_action_summary,
@@ -1028,7 +1031,7 @@ class ServiceInputPipelineMixin:
             current_input=current_input,
             due_periodic_thought_topics=due_periodic_thought_topics,
             recall_pack=recall_pack,
-            drive_state_summary=drive_state_summary,
+            drive_state_summary=commitment_drive_state_summary,
             foreground_world_state=foreground_world_state,
             activity_context=activity_context,
             ongoing_action_summary=ongoing_action_summary,

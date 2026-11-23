@@ -37,7 +37,7 @@ def prepared(reflection, scope_ref, event_ids):
 def generate(reflection, scopes):
     reflection.llm = Mock()
     reflection.llm.review_memory_reflection_summaries.side_effect = lambda **kw: {"reviews": [
-        {"scope_ref": row["scope_ref"], "scope_supported": True, "supported": True, "reason_summary": "照合済み。"}
+        {"scope_ref": row["scope_ref"], "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "照合済み。"}
         for row in kw["source_pack"]["summary_candidates"]
     ]}
     reflection.llm.generate_memory_reflection_summary.side_effect = lambda **kwargs: {"summaries": [
@@ -186,13 +186,13 @@ def test_invalid_model_snapshot_reports_intended_error():
 
 
 @pytest.mark.parametrize("assessment", [
-    None, {}, {"scope_supported": True, "supported": False, "reason_summary": "帰属を確認できない。"},
-    {"scope_supported": True, "supported": 1, "reason_summary": "確認した。"},
-    {"scope_supported": True, "supported": "true", "reason_summary": "確認した。"},
-    {"scope_supported": True, "supported": True, "reason_summary": ""},
-    {"scope_supported": True, "supported": True, "reason_summary": "確認した。", "extra": True},
-    {"scope_supported": False, "supported": True, "reason_summary": "本文は事実だが対象との対応がない。"},
-    {"scope_supported": 1, "supported": True, "reason_summary": "確認した。"},
+    None, {}, {"scope_supported": True, "memory_worthy": True, "supported": False, "reason_summary": "帰属を確認できない。"},
+    {"scope_supported": True, "memory_worthy": True, "supported": 1, "reason_summary": "確認した。"},
+    {"scope_supported": True, "memory_worthy": True, "supported": "true", "reason_summary": "確認した。"},
+    {"scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": ""},
+    {"scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "確認した。", "extra": True},
+    {"scope_supported": False, "memory_worthy": True, "supported": True, "reason_summary": "本文は事実だが対象との対応がない。"},
+    {"scope_supported": 1, "memory_worthy": True, "supported": True, "reason_summary": "確認した。"},
     {"supported": True, "reason_summary": "対象との対応判定が欠けている。"},
 ])
 def test_failed_attribution_review_blocks_only_its_scope_in_one_review_call(assessment):
@@ -205,7 +205,7 @@ def test_failed_attribution_review_blocks_only_its_scope_in_one_review_call(asse
     ]}
     reflection.llm.review_memory_reflection_summaries.return_value = {"reviews": [
         {"scope_ref": "scope:0", **assessment} if isinstance(assessment, dict) else assessment,
-        {"scope_ref": "scope:1", "scope_supported": True, "supported": True, "reason_summary": "照合済み。"},
+        {"scope_ref": "scope:1", "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "照合済み。"},
     ]}
     trace = reflection._empty_summary_generation()
     texts = reflection._generate_reflective_summary_texts(
@@ -254,7 +254,7 @@ def test_saved_summary_evidence_matches_selected_input_without_twelve_event_cuto
         {"scope_ref": "scope:0", "summary_text": "今回の根拠から作成した要約。"},
     ]}
     reflection.llm.review_memory_reflection_summaries.side_effect = lambda **kw: {"reviews": [
-        {"scope_ref": row["scope_ref"], "scope_supported": True, "supported": True, "reason_summary": "照合済み。"}
+        {"scope_ref": row["scope_ref"], "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "照合済み。"}
         for row in kw["source_pack"]["summary_candidates"]
     ]}
     state = build_default_state()
@@ -280,7 +280,7 @@ def test_saved_summary_evidence_matches_selected_input_without_twelve_event_cuto
     before = deepcopy(stored[0])
     reflection.llm.review_memory_reflection_summaries.side_effect = None
     reflection.llm.review_memory_reflection_summaries.return_value = {"reviews": [
-        {"scope_ref": "scope:0", "scope_supported": True, "supported": False, "reason_summary": "帰属を確認できない。"},
+        {"scope_ref": "scope:0", "scope_supported": True, "memory_worthy": True, "supported": False, "reason_summary": "帰属を確認できない。"},
     ]}
     blocked, blocked_trace = reflection._build_reflective_summary_actions(
         memory_set_id="memory_set:default", finished_at="2026-10-25T00:02:00Z", episodes=[],
@@ -297,10 +297,10 @@ def test_saved_summary_evidence_matches_selected_input_without_twelve_event_cuto
 
 
 @pytest.mark.parametrize("reviews", [
-    [{"scope_ref": "scope:0", "scope_supported": True, "supported": True, "reason_summary": "一件目。"},
-     {"scope_ref": "scope:0", "scope_supported": True, "supported": True, "reason_summary": "二件目。"}],
+    [{"scope_ref": "scope:0", "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "一件目。"},
+     {"scope_ref": "scope:0", "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "二件目。"}],
     [],
-    [{"scope_ref": "scope:0", "scope_supported": True, "supported": True, "reason_summary": "確認。", "summary_text": "書き換えた本文。"}],
+    [{"scope_ref": "scope:0", "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "確認。", "summary_text": "書き換えた本文。"}],
 ])
 def test_review_duplicate_missing_or_rewrite_only_blocks_affected_scope(reviews):
     reflection = MemoryReflectionSummaryMixin()
@@ -309,7 +309,7 @@ def test_review_duplicate_missing_or_rewrite_only_blocks_affected_scope(reviews)
         {"scope_ref": f"scope:{i}", "summary_text": f"元の本文{i}。"} for i in range(2)
     ]}
     reflection.llm.review_memory_reflection_summaries.return_value = {"reviews": reviews + [
-        {"scope_ref": "scope:1", "scope_supported": True, "supported": True, "reason_summary": "確認。"},
+        {"scope_ref": "scope:1", "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "確認。"},
     ]}
     trace = reflection._empty_summary_generation()
     texts = reflection._generate_reflective_summary_texts(
@@ -343,7 +343,7 @@ def test_review_provider_failure_is_not_treated_as_an_approval():
 
 def test_review_client_keeps_item_rejection_for_the_caller_without_provider_repair(monkeypatch):
     payload = {"reviews": [{
-        "scope_ref": "scope:0", "supported": False, "scope_supported": False,
+        "scope_ref": "scope:0", "supported": False, "scope_supported": False, "memory_worthy": True,
         "reason_summary": "本文と対象の対応が成立しない。",
     }]}
     completion = Mock(return_value=json.dumps(payload))
@@ -357,3 +357,80 @@ def test_review_client_keeps_item_rejection_for_the_caller_without_provider_repa
     )
     assert result == payload
     completion.assert_called_once()
+
+
+def test_empty_and_non_durable_summaries_are_successful_absence_without_follow_up_calls(tmp_path):
+    store = FileStore(tmp_path)
+    reflection = MemoryConsolidator(store=store, llm=Mock()).reflective
+    scopes = [prepared(reflection, f"scope:{index}", []) for index in range(3)]
+    reflection.llm.generate_memory_reflection_summary.return_value = {"summaries": [
+        {"scope_ref": "scope:0", "summary_text": None},
+        {"scope_ref": "scope:1", "summary_text": "普段の話し方で応じた。"},
+        {"scope_ref": "scope:2", "summary_text": "相手と途中で声をかける合図を決めた。"},
+    ]}
+    reflection.llm.review_memory_reflection_summaries.return_value = {"reviews": [
+        {"scope_ref": "scope:1", "supported": True, "scope_supported": True,
+         "memory_worthy": False, "reason_summary": "定常的な表現の記録。"},
+        {"scope_ref": "scope:2", "supported": True, "scope_supported": True,
+         "memory_worthy": True, "reason_summary": "やり取りで合意した内容。"},
+    ]}
+    trace = reflection._empty_summary_generation()
+    texts = reflection._generate_reflective_summary_texts(
+        memory_set_id="memory_set:test", prepared_scopes=scopes, persona_context=object(),
+        reflection_summary_model_config={"model": "mock"}, summary_generation=trace,
+    )
+    assert texts == {"scope:2": "相手と途中で声をかける合図を決めた。"}
+    assert trace["failed_scopes"] == []
+    assert trace["llm_call_count"] == 2
+    assert [item["reason"] for item in trace["no_summary_scopes"]] == ["no_candidate", "not_memory_worthy"]
+    assert [item["scope_ref"] for item in reflection.llm.review_memory_reflection_summaries.call_args.kwargs[
+        "source_pack"
+    ]["summary_candidates"]] == ["scope:1", "scope:2"]
+
+    time = "2026-10-25T09:00:00+09:00"
+    store.upsert_reflection_run(reflection_run={
+        "reflection_run_id": store.allocate_id("reflection_run"), "memory_set_id": "memory_set:test",
+        "started_at": time, "finished_at": time, "result_status": "no_change",
+        "trigger_reasons": [], "source_episode_ids": [], "affected_memory_unit_ids": [],
+        "summary_generation": trace,
+    })
+    scope = ("entity", "person:scope:0")
+    units = [{"evidence_cycle_ids": [f"cycle:{index}"]} for index in range(3)]
+    args = {
+        "episode_groups": {}, "memory_groups": {scope: units}, "summary_groups": {},
+        "memory_actions": [], "affect_state_updates": [], "previous_failed_scopes": [], "trigger_reasons": [],
+    }
+    assert reflection._reflective_dirty_scope_index(**args) == {scope: ["missing_summary"]}
+    outcomes = store.list_reflection_scopes_without_summary("memory_set:test")
+    assert reflection._reflective_dirty_scope_index(**args, previous_no_summary_scopes=outcomes) == {}
+    args["memory_actions"] = [{"operation": "refine", "memory_unit": {"scope_type": scope[0], "scope_key": scope[1]}}]
+    assert reflection._reflective_dirty_scope_index(**args, previous_no_summary_scopes=outcomes) == {
+        scope: ["memory_action"],
+    }
+
+    reflection.llm.reset_mock()
+    reflection.llm.generate_memory_reflection_summary.return_value = {"summaries": [
+        {"scope_ref": "scope:0", "summary_text": None},
+    ]}
+    trace = reflection._empty_summary_generation()
+    assert reflection._generate_reflective_summary_texts(
+        memory_set_id="memory_set:test", prepared_scopes=scopes[:1], persona_context=object(),
+        reflection_summary_model_config={"model": "mock"}, summary_generation=trace,
+    ) == {}
+    reflection.llm.review_memory_reflection_summaries.assert_not_called()
+    assert trace["llm_call_count"] == 1
+
+
+def test_reflection_reads_persona_as_context_only():
+    reflection = MemoryReflectionSummaryMixin()
+    scope = ("relationship", "self|person:test")
+    index = reflection._build_reflective_scope_support_index(
+        episodes=[{"primary_scope_type": scope[0], "primary_scope_key": scope[1]}],
+        active_units=[], mood_state={}, affect_states=[],
+    )
+    assert index[scope]["support_kinds"] == ["episodes"]
+    pack = reflection._build_reflective_summary_evidence_pack(
+        scope_type=scope[0], scope_key=scope[1], scope_units=[], scope_episodes=[], scope_support=index[scope],
+    )
+    assert "persona_context" not in pack
+    assert "persona_context" not in pack["support_kinds"]

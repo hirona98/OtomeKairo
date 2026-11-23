@@ -604,7 +604,7 @@ def _normalized_relationship_refs(values: list[str]) -> list[str]:
     return sorted(unique_values)
 
 
-def _validate_scope_identity(*, scope_type: Any, scope_key: Any, label: str) -> None:
+def validate_scope_identity(*, scope_type: Any, scope_key: Any, label: str) -> None:
     # 型確認
     if scope_type not in SCOPE_TYPE_VALUES:
         raise LLMError(f"{label}.scope_type が不正です。")
@@ -1129,7 +1129,7 @@ def validate_memory_interpretation_contract(
         payload,
         required_keys,
         "MemoryInterpretation",
-        optional_keys={"correction_status", "selected_targets"},
+        optional_keys={"correction_status", "selected_targets", "drive_updates"},
     )
 
     # episode検証
@@ -1159,7 +1159,7 @@ def validate_memory_interpretation_contract(
         raise LLMError("MemoryInterpretation episode.open_loops は空でない文字列の配列である必要があります。")
     if not isinstance(episode["salience"], (int, float)):
         raise LLMError("MemoryInterpretation episode.salience は数値である必要があります。")
-    _validate_scope_identity(
+    validate_scope_identity(
         scope_type=episode["primary_scope_type"],
         scope_key=episode["primary_scope_key"],
         label="MemoryInterpretation episode",
@@ -1213,7 +1213,7 @@ def validate_memory_interpretation_contract(
                 "subject_hint は person:/place:/tool: 形式である必要があります。"
             )
         if candidate["scope"] == "relationship":
-            _validate_scope_identity(
+            validate_scope_identity(
                 scope_type="relationship",
                 scope_key=candidate["subject_hint"],
                 label="MemoryInterpretation candidate_memory_unit.subject_hint",
@@ -1297,7 +1297,7 @@ def _validate_episode_affects(episode_affects: Any, *, label: str) -> None:
             "summary_text",
         }
         _validate_exact_keys(episode_affect, required_affect_keys, f"{label} episode_affect")
-        _validate_scope_identity(
+        validate_scope_identity(
             scope_type=episode_affect["target_scope_type"],
             scope_key=episode_affect["target_scope_key"],
             label=f"{label} episode_affect",
@@ -1351,7 +1351,8 @@ def validate_memory_reflection_summary_item(item: Any, *, label: str = "MemoryRe
     scope_ref = item["scope_ref"]
     if not isinstance(scope_ref, str) or not scope_ref.startswith("scope:"):
         raise LLMError(f"{label}.scope_ref が不正です。")
-    validate_memory_reflection_summary_text(item["summary_text"], label=label)
+    if item["summary_text"] is not None:
+        validate_memory_reflection_summary_text(item["summary_text"], label=label)
     return scope_ref
 
 
@@ -1369,7 +1370,7 @@ def validate_memory_reflection_summary_review_contract(payload: dict[str, Any]) 
 
 
 def validate_memory_reflection_summary_review_item(item: Any) -> str:
-    _validate_exact_keys(item, {"scope_ref", "supported", "scope_supported", "reason_summary"}, "MemoryReflectionSummaryReview item")
+    _validate_exact_keys(item, {"scope_ref", "supported", "scope_supported", "memory_worthy", "reason_summary"}, "MemoryReflectionSummaryReview item")
     if not isinstance(item["scope_ref"], str) or not item["scope_ref"].startswith("scope:"):
         raise LLMError("MemoryReflectionSummaryReview scope_ref が不正です。")
     if not isinstance(item["supported"], bool):
@@ -1378,7 +1379,9 @@ def validate_memory_reflection_summary_review_item(item: Any) -> str:
         raise LLMError("MemoryReflectionSummaryReview scope_supported は boolean である必要があります。")
     if not isinstance(item["reason_summary"], str) or not item["reason_summary"].strip():
         raise LLMError("MemoryReflectionSummaryReview reason_summary は空でない文字列である必要があります。")
-    if not item["supported"] or not item["scope_supported"]:
+    if not isinstance(item["memory_worthy"], bool):
+        raise LLMError("MemoryReflectionSummaryReview memory_worthy は boolean である必要があります。")
+    if item["memory_worthy"] and (not item["supported"] or not item["scope_supported"]):
         raise LLMError("内省要約の帰属・根拠照合が成立しません。")
     return item["scope_ref"]
 

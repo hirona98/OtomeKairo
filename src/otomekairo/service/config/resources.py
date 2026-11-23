@@ -1476,12 +1476,18 @@ class ServiceConfigResourcesMixin:
         # 正規化と検証
         stored_definition = normalizer(definition) if normalizer is not None else definition
         validator(entry_id, stored_definition)
+        selected_persona_prompt_changed = (
+            entries_key == "personas" and entry_id == state[selected_id_key]
+            and state[entries_key][entry_id]["persona_prompt"] != stored_definition["persona_prompt"]
+        )
 
         # 永続化
         state[entries_key][entry_id] = deepcopy(stored_definition)
         self.store.write_state(state)
         if entry_id == state[selected_id_key]:
             self._clear_pending_intent_candidates()
+            if selected_persona_prompt_changed:
+                self.store.clear_interest_drive_states(memory_set_ids=list(state["memory_sets"]))
             # 選択中人格の音声起動ワード更新を音声 runtime へ反映する。
             if entries_key == "personas":
                 self._reload_audio_runtime_settings()

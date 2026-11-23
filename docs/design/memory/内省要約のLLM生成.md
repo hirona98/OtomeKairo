@@ -77,7 +77,7 @@ OtomeKairo では、`reflective consolidation` 全体を LLM 任せにはしな�
 
 この role の責務は次だけである。
 
-- dirty な scope 群の evidence pack を読み、各 scope の `summary_text` 候補を返す
+- dirty な scope 群の evidence pack を読み、各 scope の `summary_text` 候補か、要約なしを示す `null` を返す
 
 この論理 role を `memory_interpretation` と分ける理由は次である。
 
@@ -112,7 +112,7 @@ background worker は、会話時点の設定 snapshot を使って reflective s
 | この turn の `memory_actions`（訂正 action を含む） | 対象 `memory_unit` の `scope_type` / `scope_key` |
 | この reflection 内で persist した `affect_state` の create / update | その `target_scope_type` / `target_scope_key` |
 | 直前の reflection run で summary 生成に失敗した scope | `failed_scopes` |
-| eligible だが既存 `summary` が無い scope | 初回 backfill |
+| eligible で既存 `summary` と「要約なし」の評価記録が無い scope | 初回 backfill |
 
 次は dirty にしない。
 
@@ -140,15 +140,12 @@ LLM に渡す入力は、dirty scope ごとの圧縮済み evidence pack と、�
       "scope_label": "self|person:external-123 の関係文脈",
       "summary_status_candidate": "inferred",
       "dominant_memory_types": ["relation", "interpretation"],
-      "support_kinds": ["episodes", "memory_units", "persona_context", "affect_state"],
+      "support_kinds": ["episodes", "memory_units", "affect_state"],
       "evidence_counts": {
         "episodes": 3,
         "memory_units": 4,
         "support_cycles": 3,
         "open_loops": 1
-      },
-      "persona_context": {
-        "persona_prompt_excerpt": "必要以上に媚びず、相手を一人の相手としてまっすぐ扱う。"
       },
       "affect_state": [
         {
@@ -220,7 +217,7 @@ LLM に渡す入力は、dirty scope ごとの圧縮済み evidence pack と、�
 - `event_id` や `cycle_id` は LLM へ渡さない
 - `formed_at` のような正本 timestamp は、生活文脈向けに整形した `formed_time_label` として渡す
 - 記憶 item は `formed_time_label / last_confirmed_time_label / valid_from_time_label / valid_to_time_label` を持つ。不明な時刻は `null` とし、有効期間を形成時刻から補わない
-- `relationship / self` では、selected persona から作る `persona_context` の短い summary を補助入力として渡す
+- 選択中人格の全文は、生成・照合それぞれのトップレベルの `persona_context` に置く。scope ごとの evidence pack と `support_kinds` は経験・感情の出所を表す
 - `self` では `mood_state`、`relationship / entity` では対応する `affect_state` を補助入力として渡す
 - `support_kinds` は、その scope を再構成したときに実際に使った補助層だけを列挙する
 
@@ -254,7 +251,7 @@ LLM の出力は JSON object 1 個に固定する。
 `scope_ref` は source pack にある request-local ref だけを使う。一次資料表`source_events`は根拠eventの正本IDをキーとする。資料の参照方式は [LLM補助契約共通](../llm/LLM補助契約共通.md) を参照する。
 各バッチで渡された `scope_ref` ごとに、対応する項目をちょうど 1 件ずつ返す。
 
-`summary_text` の契約は次とする。
+`summary_text` は文字列または `null` とする。一次経験から残せる継続理解が無い場合は `null` を返す。文字列の契約は次とする。
 
 - 必須
 - 文字列
@@ -284,7 +281,7 @@ episode 窓の起点は、最後に正常に評価した reflection run（`updat
 
 ## 保存前の独立照合
 
-生成契約を通った候補について、同じ項目と一次根拠の共有表へ `summary_candidates`（`scope_ref / summary_text`）を加え、`memory_reflection_summary_review` へ渡す。
+生成契約を通った非 `null` の候補について、同じ項目と一次根拠の共有表へ `summary_candidates`（`scope_ref / summary_text`）を加え、`memory_reflection_summary_review` へ渡す。
 返却形式は次とする。
 
 ```json
@@ -294,14 +291,15 @@ episode 窓の起点は、最後に正常に評価した reflection run（`updat
       "scope_ref": "scope:0",
       "reason_summary": "本文の状態と方針が、それぞれ元発言の話者と対象に対応している。",
       "supported": true,
-      "scope_supported": true
+      "scope_supported": true,
+      "memory_worthy": true
     }
   ]
 }
 ```
 
-トップレベルは `reviews` だけ、各項目は `scope_ref / reason_summary / supported / scope_supported` だけを持つ。
-`reason_summary` は空でない文字列、`supported / scope_supported` は boolean とする。
+トップレベルは `reviews` だけ、各項目は `scope_ref / reason_summary / supported / scope_supported / memory_worthy` だけを持つ。
+`reason_summary` は空でない文字列、`supported / scope_supported / memory_worthy` は boolean とする。
 候補の全 ref にちょうど 1 件ずつ返し、重複・欠落・未知 ref は生成応答と同じ参照検証で扱う。
 
 照合は候補本文の各主張の対象・話者・根拠を読み、本人の説明、第三者への言及、自己の発言や解釈を区別する。
@@ -309,9 +307,11 @@ episode 窓の起点は、最後に正常に評価した reflection run（`updat
 本文は `scope_key` の対象に帰属する記憶として保存される。対象名を省いた一般的な観測要約でも、特定人物についての理解として裏付けられなければ `supported=false` とする。
 推測や時点も元の不確実性と対応させる。整理先の `scope_key / subject_ref` だけを人物同定の根拠にしない。
 `supported` は本文の主張の裏付け、`scope_supported` は本文を scope の対象へ帰属させる裏付けを独立に判定する。一般的な観測が事実でも、人物を同定できなければ `scope_supported=false` とする。
-自然文の意味は照合 LLM が判断し、コードは構造、参照の一意性、両判定が `true` であることを検証する。
+`memory_worthy` は、候補がその場を越えて残せる経験由来の理解を含むかを判定する。普段の口調や接し方を示した記録はエピソードに残る。
+自然文の意味は照合LLMが判断し、コードは構造と参照を検証して、3判定がすべて `true` の候補だけを保存する。
+生成時の `null` と照合時の `memory_worthy=false` は正常な「要約なし」として記録する。初回補完の対象から外し、次の経験や訂正などで対象が dirty になったときに再評価する。
 
-照合の否認、項目不正、envelope 不正、provider 失敗は `failure_stage=verify_summary_attribution` で記録し、該当候補を保存しない。
+`memory_worthy=true` の候補に対する根拠・帰属の否認、項目不正、envelope 不正、provider 失敗は `failure_stage=verify_summary_attribution` で記録し、該当候補を保存しない。
 他の正常な候補は保存し、失敗 scope は既存の `previous_failure` による次の trigger で評価する。
 本文の書き換えや、否認時の生成し直しは行わない。照合理由を memory unit の本文や人格に保存しない。
 
@@ -330,7 +330,7 @@ system prompt では、少なくとも次を明示する。
 - `open_loops` は長期傾向に効くときだけ触れる
 - 単発イベントの説明ではなく、継続パターンとして要約する
 
-user prompt では、dirty scope 群の `scope_ref`、counts、persona_context / mood / affect の補助情報、episode 要点、memory_unit 要点、一次根拠の共有表を構造化して渡す。
+user prompt では、dirty scope 群の `scope_ref`、counts、mood / affect、episode 要点、memory_unit 要点、一次根拠の共有表を構造化して渡す。人格はトップレベルの解釈文脈として使う。
 
 ## 処理フロー
 
@@ -341,7 +341,7 @@ user prompt では、dirty scope 群の `scope_ref`、counts、persona_context /
 3. ロジックで dirty scope を決め、eligible 判定を通す
 4. dirty かつ eligible な scope について evidence pack を構築し、`scope_ref` を付ける
 5. `memory_reflection_summary` role で最大 6 scope ずつ LLM を呼び、`summaries` を得る
-6. `scope_ref` で突合し、生成項目契約を検証し、独立照合で `supported / scope_supported` が両方 `true` の候補だけ、返ってきた `summary_text` を入れた candidate を `MemoryActionResolver` に渡す
+6. `scope_ref` で突合し、生成項目契約を検証し、独立照合で `supported / scope_supported / memory_worthy` がすべて `true` の候補だけ、返ってきた `summary_text` を入れた candidate を `MemoryActionResolver` に渡す
 7. 既存どおり `create / refine / reinforce / supersede` を解決する
 8. 他の reflective 処理である `confirmed` 見直しと `dormant` 化を続ける
 9. 結果を `reflection_runs` と `memory_trace` へ記録する
@@ -364,6 +364,7 @@ LLM が失敗したときに、古いロジック生成へ戻すことはしな�
 
 - `summary_generation.requested_scope_count`
 - `summary_generation.succeeded_scope_count`
+- `summary_generation.no_summary_scopes`（scope と `no_candidate / not_memory_worthy` の理由）
 - `summary_generation.failed_scopes`
 - `summary_generation.response_errors`
 - `summary_generation.dirty_scope_count`

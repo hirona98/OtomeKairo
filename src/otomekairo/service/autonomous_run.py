@@ -1429,7 +1429,9 @@ class ServiceAutonomousRunMixin:
                 capability_result_context=last_result_context,
                 current_visual_observations=[],
             ),
-            drive_state_summary=self._summarize_drive_states(self._list_current_drive_states(state=state, current_time=current_time)),
+            drive_state_summary=self._summarize_drive_states(
+                self._list_current_drive_states(state=state, current_time=current_time, include_interests=True)
+            ),
             people_context=self._build_people_context(
                 state=state,
                 current_input=current_input,

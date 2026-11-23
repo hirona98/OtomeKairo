@@ -52,7 +52,7 @@ class MemorySummaryRefreshTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             llm = Mock()
             llm.review_memory_reflection_summaries.side_effect = lambda **kw: {"reviews": [
-                {"scope_ref": row["scope_ref"], "scope_supported": True, "supported": True, "reason_summary": "照合済み。"}
+                {"scope_ref": row["scope_ref"], "scope_supported": True, "memory_worthy": True, "supported": True, "reason_summary": "照合済み。"}
                 for row in kw["source_pack"]["summary_candidates"]
             ]}
             llm.generate_memory_reflection_summary.return_value = {"summaries": [

@@ -104,6 +104,7 @@ class StoreAffectMixin:
         memory_actions: list[dict[str, Any]],
         episode_affects: list[dict[str, Any]],
         recall_hint: dict[str, Any] | None = None,
+        interest_update_plan: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         memory_link_records: list[dict[str, Any]] = []
 
@@ -127,6 +128,12 @@ class StoreAffectMixin:
                 episode_affects=episode_affects,
                 write_time=episode["formed_at"] if episode is not None else None,
             )
+            if interest_update_plan is not None:
+                if episode is None:
+                    raise ValueError("志向更新には同じターンの episode が必要です。")
+                turn_drive_state_update = self._apply_interest_updates(conn, episode=episode, **interest_update_plan)
+            else:
+                turn_drive_state_update = None
 
         # entity_registry 更新
         entity_registry_update = self._entity_registry_update_trace("not_started")
@@ -156,6 +163,7 @@ class StoreAffectMixin:
         # 結果
         return {
             "mood_state_update": mood_state_update,
+            "turn_drive_state_update": turn_drive_state_update,
             "affect_state_updates": [],
             "memory_link_update": self._memory_link_update_summary(memory_link_records),
             "entity_registry_update": entity_registry_update,

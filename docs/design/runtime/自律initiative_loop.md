@@ -81,7 +81,7 @@ initiative loop は、判断サイクル内の作業文脈として `initiative_
 | `foreground_signal_summary` | 前景世界状態の薄さと見えている文脈の要約 |
 | `activity_context` | ユーザーの現在活動と直前活動の短期推定要約 |
 | `persona_context_summary` | 選択中 persona から作る runtime 文脈の inspection 用要約 |
-| `drive_summaries` | 前景に出す `drive_state` 要約 |
+| `drive_summaries` | 入口・比較に使う約束由来の `drive_state` 要約 |
 | `pending_intent_summaries` | 再評価対象の保留意図要約 |
 | `candidate_families` | `ongoing_action / pending_intent / autonomous` の候補系統ごとの availability と理由要約 |
 | `selected_candidate_family` | その回で前景候補として最も強く立っている系統 |
@@ -103,8 +103,8 @@ initiative loop は、判断サイクル内の作業文脈として `initiative_
 具体的な前景変化や関係上の意味が薄い `same_activity_detail_change / observation_only` は `entry_kind=skip` にする。
 同一活動内でも、人格・記憶・現在文脈から強い関心や関係上の意味がある場合は `entry_basis=strong_interest` として `entry_kind=enter` にする。
 `drive_summaries` の各 entry は、生成時点に存在する `drive_kind / support_count / support_strength / freshness_hint / scope_alignment / signal_strength / stability_hint` を含む。
-`drive_summaries` は中期的な向きの背景材料である。
-`support_count / support_strength / signal_strength / freshness_hint / stability_hint` の構造値が強い `drive_state` は、自発系 family の前景材料として渡す。
+`interest` は既に始まる判断の `drive_state_summary` に背景材料として渡す。wake の入口と、自身の活動を別呼び出しで比較するかの判定に使う `drive_summaries` は、履行・再開の約束由来の項目から作る。
+`support_count / support_strength / signal_strength / freshness_hint / stability_hint` の構造値が強い約束由来の `drive_state` は、自発系 family の前景材料として渡す。
 `drive_state` から `speech / noop / pending_intent / capability_request` のどれへ置くかは、`decision_generation` が他の文脈と合わせて判断する。
 `time_context_summary` は `current_time_text / part_of_day / time_band_summary` を含む。
 `foreground_signal_summary` は `foreground_thinness / reason_summary / world_state_count` を含む。
@@ -135,9 +135,9 @@ initiative loop は、候補を次の 3 系統に分ける。
 - 再評価系
   - due になった `pending_intent`
 - 自発系
-  - 強く前景化した `drive_state`、強い `entry_basis` を持つ `initiative_entry_summary.entry_kind=enter`、共通観測の `first_seen / changed` と現在文脈が噛み合うもの、または due な定期思考トピック
+  - 強く前景化した約束由来の `drive_state`、強い `entry_basis` を持つ `initiative_entry_summary.entry_kind=enter`、共通観測の `first_seen / changed` と現在文脈が噛み合うもの、または due な定期思考トピック
 
-自発系は、強く前景化した `drive_state`、`ongoing_action`、`pending_intent`、強い `entry_basis` を持つ `initiative_entry_summary`、または共通観測の `first_seen / changed` と現在文脈の噛み合いを材料にする。
+自発系は、強く前景化した約束由来の `drive_state`、`ongoing_action`、`pending_intent`、強い `entry_basis` を持つ `initiative_entry_summary`、または共通観測の `first_seen / changed` と現在文脈の噛み合いを材料にする。
 共通観測の `first_seen / changed` は `workspace_context` の `observation` 候補として扱う。
 共通観測の `first_seen / changed` で通常判断へ direct entry する場合も、判断前観測で更新された `activity_context` は `initiative_context` と `workspace_context` に残す。
 direct entry は観測の新規性だけへ判断材料を縮約する仕組みではなく、活動遷移、継続時間、source の整合、抑制候補を同じ盤面で比較する入口である。
@@ -181,7 +181,7 @@ direct entry でも入力解釈と想起を行う。観測から過去の経験�
 操作媒体、対象種別、身体動作の組み合わせが、同じ活動モード内の対象差し替えでは説明できないほど変わる場合は、`entry_basis=same_activity_detail_change` に分類しない。
 同じ活動内の画面差分、局所的な状態変化、表示単位の移動は基本的に `entry_basis=same_activity_detail_change` に分類する。
 同一活動内という分類だけでは `skip` にしない。具体的な前景変化に人格・記憶・現在文脈から強い関心や関係上の意味がある場合は `strong_interest` として `enter` 候補に残す。
-`pending_intent` が空の場合も、`drive_state`、`autonomous_run`、`ongoing_action`、共通観測の `first_seen / changed`、または強い `entry_basis` を持つ `initiative_entry_summary.entry_kind=enter` があれば通常の判断入力へ進める。
+`pending_intent` が空の場合も、約束由来の `drive_state`、`autonomous_run`、`ongoing_action`、共通観測の `first_seen / changed`、または強い `entry_basis` を持つ `initiative_entry_summary.entry_kind=enter` があれば通常の判断入力へ進める。
 中期の `drive_state` は、人格設定と記憶から継続的に成立する向きだけを対象にする。
 AI 応答由来、`scope_duration=session`、その場限りの「控える」「見守る」は、直近文脈の材料として扱う。
 
@@ -287,7 +287,7 @@ initiative loop は、前へ出る理由と見送る理由を判断入力に含�
 - capability が unavailable であること
 
 visual observation の `change_state=first_seen / changed` は自律判断の前景材料にする。
-autonomous family の availability は、強い `initiative_entry_summary`、構造値が強い `drive_state`、共通観測の `first_seen / changed`、または due な定期思考トピックで組み立てる。
+autonomous family の availability は、強い `initiative_entry_summary`、構造値が強い約束由来の `drive_state`、共通観測の `first_seen / changed`、または due な定期思考トピックで組み立てる。
 autonomous family の priority は、`drive_state`、現在文脈、前景世界状態、候補理由の強さで決める。
 `foreground_thinness=thin`、`trigger_kind=background_thinking`、`suppression_level=high` は、LLM が結果を判断するための文脈事実として渡す。視覚発話抑制は向きまで閉じない。
 同じ `dedupe_key` の直近発話は server の重複発話境界として扱う。
@@ -356,13 +356,13 @@ API起床の自律判断 matrix は次の 9 件に固定する。
 | --- | --- | --- |
 | `background-no-context-skip` | interval 経過後の定期思考で `drive_state / world_state / ongoing_action` が空 | 定期思考 cycle を作り、`initiative_context` なしの `decision.kind=noop` と `memory_trace=skipped` を残す |
 | `background-weak-foreground-noop` | interval 経過後の定期思考で弱い視覚前景だけがある | 自律入口を見送り、`initiative_context` なしの `decision.kind=noop` と `memory_trace=skipped` を残す |
-| `background-grounded-speech` | interval 経過後の定期思考で予定 `world_state` と整合する構造値が強い `drive_state` がある | `background_thinking_scheduler_active=true`、`foreground_thinness=grounded`、`selected_candidate_family=autonomous`、`decision.kind=speech`、`memory_trace=succeeded` |
+| `background-grounded-speech` | interval 経過後の定期思考で予定 `world_state` と整合する構造値が強い約束由来の `drive_state` がある | `background_thinking_scheduler_active=true`、`foreground_thinness=grounded`、`selected_candidate_family=autonomous`、`decision.kind=speech`、`memory_trace=succeeded` |
 | `background-interval-not-due` | `interval_started_at` 相当の直後に長い interval を設定する | `background_thinking_scheduler_active=true` を観測し、新しい定期思考 cycle を作らない |
 
 matrix の共通判定境界は前述の `initiative_context`、LLM とコードの責務、自発発話抑制に従う。
 `visual_context` だけの前景は thin foreground として扱う。due な定期思考トピックがあるときは、薄い視覚前景だけで `noop` を期待しない。
 視覚観測の `change_state=first_seen / changed` は通常の initiative 判断へ進み、`initiative_entry_check` を追加で呼ばない。定期思考トピックの有無にかかわらず通常の入力解釈と想起を行う。
-構造値が強い `drive_state` があり、対応する grounded foreground がない場合、発話より追加観測が自然かを同じ判断盤面で比較する。
+構造値が強い約束由来の `drive_state` があり、対応する grounded foreground がない場合、発話より追加観測が自然かを同じ判断盤面で比較する。
 非視覚 capability は state type の一致だけで機械的に遮断しない。
 `vision.capture` の再取得抑止には、判断前の foreground `world_state` または同じ `wake / background_thinking` cycle の思考前観測から反映された、同じ `vision_source_id` の `visual_context` を使う。
 `wake / background_thinking` cycle の発話通知と配送条件は [../api/event_stream.md](../api/event_stream.md) を正とする。

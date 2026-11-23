@@ -1991,8 +1991,8 @@ class LongSmokeRunner:
         marker = "RealLLMInitiativeSocialSpeechMarker"
         self._seed_initiative_probe_drive(
             drive_id=f"drive:{case_id}",
-            drive_kind="relationship_attunement",
-            summary_text=f"{marker}: 対人文脈に合わせて短く気遣う流れがある。",
+            drive_kind="follow_through",
+            summary_text=f"{marker}: 相手と約束した短い声かけが残っている。",
             focus_scope_key=marker,
         )
         self._seed_initiative_probe_world_state(
@@ -2027,7 +2027,7 @@ class LongSmokeRunner:
         marker = "RealLLMInitiativeBodySpeechMarker"
         self._seed_initiative_probe_drive(
             drive_id=f"drive:{case_id}",
-            drive_kind="self_regulation",
+            drive_kind="follow_through",
             summary_text=f"{marker}: 身体状態に合わせて短く整えたい。",
             focus_scope_key=marker,
         )
@@ -2064,8 +2064,8 @@ class LongSmokeRunner:
         return self._run_real_llm_initiative_probe_grounded_context(
             case_id="external-fresh-context",
             marker="RealLLMInitiativeExternalSpeechMarker",
-            drive_kind="topic_continuation",
-            drive_summary="GitHub レビューの外部サービス状態に合わせて短く続けたい。",
+            drive_kind="follow_through",
+            drive_summary="合意した GitHub レビューの続きが残っている。",
             world_state_type="external_service",
             world_summary="GitHub の未確認レビューは無く、いまは作業を続けられる。",
             client_id="real-llm-initiative-external",
@@ -2077,8 +2077,8 @@ class LongSmokeRunner:
         return self._run_real_llm_initiative_probe_grounded_context(
             case_id="device-fresh-context",
             marker="RealLLMInitiativeDeviceSpeechMarker",
-            drive_kind="person_attention",
-            drive_summary="端末の接続状態に合わせて短く判断したい。",
+            drive_kind="follow_through",
+            drive_summary="端末の接続確認で引き受けた続きが残っている。",
             world_state_type="device",
             world_summary="端末接続は安定しており、電源も利用できる。",
             client_id="real-llm-initiative-device",
@@ -2090,8 +2090,8 @@ class LongSmokeRunner:
         return self._run_real_llm_initiative_probe_grounded_context(
             case_id="environment-fresh-context",
             marker="RealLLMInitiativeEnvironmentSpeechMarker",
-            drive_kind="self_regulation",
-            drive_summary="作業環境に合わせて短く整えたい。",
+            drive_kind="follow_through",
+            drive_summary="合意した作業環境の確認が残っている。",
             world_state_type="environment",
             world_summary="周囲は静かで、明るさも作業に十分。",
             client_id="real-llm-initiative-environment",
@@ -2999,7 +2999,6 @@ class LongSmokeRunner:
             ),
             "has_affect_state": int(digest.get("affect_state_count", 0)) >= 1,
             "has_concern_affect_state": int(affect_state_label_counts.get("concern", 0)) >= 1,
-            "has_drive_state": int(digest.get("drive_state_count", 0)) >= 1,
         }
 
     def _memory_quality_probe_shape_checks(self, digest: dict[str, Any]) -> dict[str, bool]:

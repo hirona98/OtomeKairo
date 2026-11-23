@@ -6,7 +6,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from otomekairo.memory.utils import now_iso
+from otomekairo.memory.drive_state import COMMITMENT_DRIVE_KINDS, DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND
+from otomekairo.memory.utils import now_iso, stable_json
 from otomekairo.store.affect import StoreAffectMixin
 from otomekairo.store.activity import StoreActivityMixin
 from otomekairo.store.clone import StoreCloneMixin
@@ -506,25 +507,32 @@ class SQLiteMemoryStore(
         memory_set_id: str,
         current_time: str,
         limit: int,
+        persona_key: str | None = None,
+        kinds: tuple[str, ...] = (*COMMITMENT_DRIVE_KINDS, INTEREST_DRIVE_KIND),
     ) -> list[dict[str, Any]]:
-        # クエリ
+        placeholders = ", ".join("?" for _ in kinds)
         with self._memory_db_read() as conn:
             rows = conn.execute(
-                """
+                f"""
                 SELECT payload_json
                 FROM drive_states
                 WHERE memory_set_id = ?
                   AND expires_at > ?
+                  AND json_extract(payload_json, '$.drive_kind') IN ({placeholders})
+                  AND (
+                    json_extract(payload_json, '$.drive_kind') != ?
+                    OR json_extract(payload_json, '$.persona_key') = ?
+                  )
                 ORDER BY salience DESC, updated_at DESC, rowid DESC
                 LIMIT ?
                 """,
-                (memory_set_id, current_time, limit),
+                (memory_set_id, current_time, *kinds, INTEREST_DRIVE_KIND, persona_key, limit),
             ).fetchall()
 
         # 結果
         return [json.loads(row["payload_json"]) for row in rows]
 
-    def replace_drive_states(
+    def replace_commitment_drive_states(
         self,
         *,
         memory_set_id: str,
@@ -532,14 +540,118 @@ class SQLiteMemoryStore(
     ) -> None:
         # トランザクション
         with self._memory_db() as conn:
-            conn.execute("DELETE FROM drive_states WHERE memory_set_id = ?", (memory_set_id,))
+            conn.execute(
+                """
+                DELETE FROM drive_states
+                WHERE memory_set_id = ? AND json_extract(payload_json, '$.drive_kind') IN (?, ?)
+                """,
+                (memory_set_id, *COMMITMENT_DRIVE_KINDS),
+            )
             for drive_state in drive_states:
                 self._insert_drive_state(conn, drive_state)
+
+    def _apply_interest_updates(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        episode: dict[str, Any],
+        persona_key: str,
+        updates: list[dict[str, Any]],
+        rejected: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        applied = []
+        memory_set_id = episode["memory_set_id"]
+        cycle_id = episode["cycle_id"]
+        updated_at = episode["formed_at"]
+        for item in updates:
+            operation = item["operation"]
+            drive_id = item["drive_id"]
+            if operation == "create":
+                identity_key = stable_json([INTEREST_DRIVE_KIND, persona_key, cycle_id, item["item_index"]])
+                recorded = conn.execute(
+                    "SELECT 1 FROM internal_identities WHERE kind = 'drive' AND scope = ? AND identity_key = ?",
+                    (memory_set_id, identity_key),
+                ).fetchone()
+                if recorded is not None:
+                    continue
+                drive_id = self._resolve_internal_id(conn, "drive", scope=memory_set_id, key=identity_key)
+            else:
+                row = conn.execute(
+                    """
+                    SELECT payload_json FROM drive_states
+                    WHERE drive_id = ? AND memory_set_id = ? AND expires_at > ?
+                      AND json_extract(payload_json, '$.drive_kind') = ?
+                      AND json_extract(payload_json, '$.persona_key') = ?
+                    """,
+                    (drive_id, memory_set_id, updated_at, INTEREST_DRIVE_KIND, persona_key),
+                ).fetchone()
+                current = json.loads(row["payload_json"]) if row is not None else None
+                if current is not None and current["source_cycle_id"] == cycle_id:
+                    continue
+                if current is None or (
+                    current["updated_at"], current["source_cycle_id"]
+                ) != (item["expected_updated_at"], item["expected_cycle_id"]):
+                    rejected.append({"item_index": item["item_index"], "reason": "対象の志向は既に変更されています。"})
+                    continue
+
+            if operation == "end":
+                conn.execute("DELETE FROM drive_states WHERE drive_id = ?", (drive_id,))
+            else:
+                self._insert_drive_state(conn, {
+                    "drive_id": drive_id,
+                    "memory_set_id": memory_set_id,
+                    "drive_kind": INTEREST_DRIVE_KIND,
+                    "persona_key": persona_key,
+                    "focus_scope_type": item["focus_scope_type"],
+                    "focus_scope_key": item["focus_scope_key"],
+                    "related_scope_refs": [f"{item['focus_scope_type']}:{item['focus_scope_key']}"],
+                    "summary_text": item["summary_text"],
+                    "salience": item["salience"],
+                    "supporting_episode_id": episode["episode_id"],
+                    "supporting_evidence_refs": item["supporting_evidence_refs"],
+                    "supporting_evidence_event_ids": item["supporting_evidence_event_ids"],
+                    "source_cycle_id": cycle_id,
+                    "source_updated_at": item["source_updated_at"],
+                    "updated_at": updated_at,
+                    "expires_at": item["expires_at"],
+                })
+            applied.append({
+                "operation": operation, "drive_id": drive_id, "evidence_refs": item["supporting_evidence_refs"],
+            })
+
+        if applied:
+            conn.execute(
+                """
+                DELETE FROM drive_states
+                WHERE memory_set_id = ? AND json_extract(payload_json, '$.drive_kind') = ?
+                  AND (expires_at <= ? OR drive_id IN (
+                    SELECT drive_id FROM drive_states
+                    WHERE memory_set_id = ? AND expires_at > ?
+                      AND json_extract(payload_json, '$.drive_kind') = ?
+                      AND json_extract(payload_json, '$.persona_key') = ?
+                    ORDER BY salience DESC, updated_at DESC, rowid DESC LIMIT -1 OFFSET ?
+                  ))
+                """,
+                (memory_set_id, INTEREST_DRIVE_KIND, updated_at, memory_set_id, updated_at,
+                 INTEREST_DRIVE_KIND, persona_key, DRIVE_MAX_ACTIVE),
+            )
+        return {
+            "result_status": "updated" if applied else ("rejected" if rejected else "no_change"),
+            "applied": applied,
+            "rejected": rejected,
+        }
 
     def clear_drive_states(self, *, memory_set_id: str) -> None:
         # トランザクション
         with self._memory_db() as conn:
             conn.execute("DELETE FROM drive_states WHERE memory_set_id = ?", (memory_set_id,))
+
+    def clear_interest_drive_states(self, *, memory_set_ids: list[str]) -> None:
+        with self._memory_db() as conn:
+            conn.executemany(
+                "DELETE FROM drive_states WHERE memory_set_id = ? AND json_extract(payload_json, '$.drive_kind') = ?",
+                [(memory_set_id, INTEREST_DRIVE_KIND) for memory_set_id in memory_set_ids],
+            )
 
     def get_ongoing_action(
         self,
@@ -855,6 +967,18 @@ class SQLiteMemoryStore(
         if row is None:
             return None
         return json.loads(row["payload_json"])
+
+    def list_reflection_scopes_without_summary(self, memory_set_id: str) -> set[tuple[str, str]]:
+        with self._memory_db_read() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT json_extract(scope.value, '$.scope_type'), json_extract(scope.value, '$.scope_key')
+                FROM reflection_runs AS run, json_each(run.payload_json, '$.summary_generation.no_summary_scopes') AS scope
+                WHERE run.memory_set_id = ?
+                """,
+                (memory_set_id,),
+            ).fetchall()
+        return {(row[0], row[1]) for row in rows}
 
     def load_recent_turns(
         self,

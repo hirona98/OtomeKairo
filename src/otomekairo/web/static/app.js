@@ -880,9 +880,14 @@ function renderDashboardInner() {
   const { current } = dashboardSnapshotParts();
   const items = [];
 
-  for (const drive of (current.drive_states || []).slice(0, 5)) {
+  const driveTitles = {
+    interest: "今気にかけていること",
+    follow_through: "約束の履行",
+    resume_when_ready: "約束の再開",
+  };
+  for (const drive of (current.drive_states || []).slice(0, 3)) {
     items.push(createDashboardItem({
-      title: `動機 · ${displayValue(drive.drive_kind, "未分類")}`,
+      title: driveTitles[drive.drive_kind],
       body: displayValue(drive.summary_text),
       meta: `salience ${formatScore(drive.salience)} · 更新 ${formatDateTime(drive.updated_at)}`,
     }));
