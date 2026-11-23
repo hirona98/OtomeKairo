@@ -177,7 +177,6 @@ p {
 .brand-suffix {
   font-size: 0.6em;
   font-weight: 600;
-  opacity: 0.9;
 }
 
 .topbar-actions,
@@ -1334,13 +1333,13 @@ input[type="checkbox"]:disabled {
   border-top: 1px solid var(--line);
 }
 
-.tab-page > .selector-row + .settings-separator {
+.tab-page>.selector-row+.settings-separator {
   margin-top: 12px;
 }
 
 /* 枠外の名前行を、下のグループ内の入力と左端を揃える。 */
-.tab-page > .setting-row,
-.tab-page > .ungrouped-settings {
+.tab-page>.setting-row,
+.tab-page>.ungrouped-settings {
   margin-inline: calc(var(--settings-group-padding) + var(--settings-group-border-width));
 }
 
