@@ -224,11 +224,12 @@ class ServiceSpontaneousWakeMixin:
                 )
 
                 # 成功
+                preempted = pipeline.get("background_thinking_preempted") is True
                 wake_delivered = False
 
                 def deliver_wake_speech(response_payload: dict[str, Any]) -> None:
                     nonlocal wake_delivered
-                    if wake_delivered:
+                    if preempted or wake_delivered:
                         return
                     wake_delivered = True
                     self._broadcast_system_notice(response_payload.get("system_notice"))
@@ -264,7 +265,7 @@ class ServiceSpontaneousWakeMixin:
                     trigger_kind=trigger_kind,
                     input_event_kind=input_event_kind,
                     input_event_role="system",
-                    consolidate_memory=self._should_consolidate_spontaneous_cycle(
+                    consolidate_memory=not preempted and self._should_consolidate_spontaneous_cycle(
                         trigger_kind=trigger_kind,
                         pipeline=pipeline,
                         observation_summary=observation_summary,

@@ -146,7 +146,9 @@ class ServiceInputWakePipelineMixin:
                 observation_summary=observation_summary,
                 trigger_kind=trigger_kind,
             )
-        # 候補
+        # 入口審査・発話抑制
+        noop_reason = None
+        retryable_observation_failure = False
         if selected_candidate is None and wake_message is None:
             client_context = self._run_autonomous_initiative_entry_check(
                 state=state,
@@ -170,103 +172,64 @@ class ServiceInputWakePipelineMixin:
                     client_context
                 )
                 if retryable_observation_failure:
-                    self._set_wake_retry_after(started_at)
-                else:
-                    self._consume_background_thinking_interval(
-                        trigger_kind=trigger_kind,
-                        current_time=started_at,
-                        client_context=client_context,
-                    )
-                if retryable_observation_failure:
-                    reason_summary = "思考前観測 の vision source が未接続だったため、interval を消費せず短く再試行する。"
+                    noop_reason = "思考前観測 の vision source が未接続だったため、interval を消費せず短く再試行する。"
                 elif (
                     isinstance(pending_intent_selection, dict)
                     and pending_intent_selection.get("selected_candidate_ref") == "none"
                     and isinstance(pending_intent_selection.get("selection_reason"), str)
                     and pending_intent_selection["selection_reason"].strip()
                 ):
-                    reason_summary = pending_intent_selection["selection_reason"].strip()
-                elif self._initiative_entry_check_skip_reason(client_context) is not None:
-                    reason_summary = self._initiative_entry_check_skip_reason(client_context) or ""
+                    noop_reason = pending_intent_selection["selection_reason"].strip()
                 else:
-                    reason_summary = "起床機会は来たが、外向きの自律判断へ進める入口はまだ無い。"
-                debug_log("Wake", f"{cycle_label} skipped no_candidate reason={self._clamp(reason_summary)}")
-                return (
-                    self._observation_noop_pipeline(
-                        observations=observations, input_interpretation=input_interpretation,
-                        precomputed_states=precomputed_states, client_context=client_context,
-                        observation_summary=observation_summary, trigger_kind=trigger_kind,
-                        state=state,
-                        started_at=started_at,
-                        reason_summary=reason_summary,
-                    ),
-                    input_text,
-                    client_context,
-                )
-            if self._background_thinking_preempted(trigger_kind):
-                return self._preempted_background_thinking_pipeline(
-                    state=state,
-                    started_at=started_at,
-                    input_text=input_text,
-                    client_context=client_context,
-                    cycle_label=cycle_label,
-                    observations=observations,
-                    input_interpretation=input_interpretation,
-                    precomputed_states=precomputed_states,
-                    observation_summary=observation_summary,
-                    trigger_kind=trigger_kind,
-                )
+                    noop_reason = (
+                        self._initiative_entry_check_skip_reason(client_context)
+                        or "起床機会は来たが、外向きの自律判断へ進める入口はまだ無い。"
+                    )
+        elif selected_candidate is not None and self._was_recently_replied(
+            dedupe_key=selected_candidate["dedupe_key"],
+            current_time=started_at,
+        ):
+            noop_reason = "同じ pending_intent 候補には最近 speech 済みのため、今回は同じ内容を繰り返さない。"
+
+        if self._background_thinking_preempted(trigger_kind):
+            return self._preempted_background_thinking_pipeline(
+                state=state,
+                started_at=started_at,
+                input_text=input_text,
+                client_context=client_context,
+                cycle_label=cycle_label,
+                observations=observations,
+                input_interpretation=input_interpretation,
+                precomputed_states=precomputed_states,
+                observation_summary=observation_summary,
+                trigger_kind=trigger_kind,
+            )
+
+        if retryable_observation_failure:
+            self._set_wake_retry_after(started_at)
+        elif selected_candidate is not None or wake_message is None:
             self._consume_background_thinking_interval(
                 trigger_kind=trigger_kind,
                 current_time=started_at,
                 client_context=client_context,
             )
 
-        # 発話抑制
-        if selected_candidate is not None:
-            if self._was_recently_replied(
-                dedupe_key=selected_candidate["dedupe_key"],
-                current_time=started_at,
-            ):
-                self._consume_background_thinking_interval(
-                    trigger_kind=trigger_kind,
-                    current_time=started_at,
-                    client_context=client_context,
-                )
-                debug_log(
-                    "Wake",
-                    f"{cycle_label} skipped recently_replied candidate={selected_candidate.get('candidate_id')}",
-                )
-                return (
-                    self._observation_noop_pipeline(
-                        observations=observations, input_interpretation=input_interpretation,
-                        precomputed_states=precomputed_states, client_context=client_context,
-                        observation_summary=observation_summary, trigger_kind=trigger_kind,
-                        state=state,
-                        started_at=started_at,
-                        reason_summary="同じ pending_intent 候補には最近 speech 済みのため、今回は同じ内容を繰り返さない。",
-                    ),
-                    input_text,
-                    client_context,
-                )
-
-            if self._background_thinking_preempted(trigger_kind):
-                return self._preempted_background_thinking_pipeline(
-                    state=state,
-                    started_at=started_at,
-                    input_text=input_text,
-                    client_context=client_context,
-                    cycle_label=cycle_label,
+        if noop_reason is not None:
+            debug_log("Wake", f"{cycle_label} skipped reason={self._clamp(noop_reason)}")
+            return (
+                self._observation_noop_pipeline(
                     observations=observations,
                     input_interpretation=input_interpretation,
                     precomputed_states=precomputed_states,
+                    client_context=client_context,
                     observation_summary=observation_summary,
                     trigger_kind=trigger_kind,
-                )
-            self._consume_background_thinking_interval(
-                trigger_kind=trigger_kind,
-                current_time=started_at,
-                client_context=client_context,
+                    state=state,
+                    started_at=started_at,
+                    reason_summary=noop_reason,
+                ),
+                input_text,
+                client_context,
             )
 
         # 起床入力
@@ -336,6 +299,7 @@ class ServiceInputWakePipelineMixin:
                 pipeline["observation_snapshot"] = observations.to_trace_payload()
             if isinstance(input_interpretation, dict) and isinstance(input_interpretation.get("recall_hint"), dict):
                 pipeline["recall_hint"] = input_interpretation["recall_hint"]
+        pipeline["background_thinking_preempted"] = True
         return pipeline, input_text, client_context
 
     def _background_thinking_should_proceed(

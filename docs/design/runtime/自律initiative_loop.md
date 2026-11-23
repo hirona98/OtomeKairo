@@ -242,7 +242,8 @@ visual capture の source、result、保存、inspection の詳細は [../capabi
 思考前観測 として同期取得する capability result は、`ongoing_action` 外の内部観測として扱う。
 会話入力、手動 wake、capability result handling は FIFO で直列化する。
 これらのサイクルが実行中または待機中なら、server はその周期の due autonomous run と `background_thinking` を開始しない。
-`background_thinking` の実行中に前景サイクルが待機に入った場合、server は思考前観測後・入力解釈後・状態更新後・interval 消費前の各段階境界で協調的に中断し、すでに取得・保存した観測記録を残したまま interval を消費せず前景サイクルへ譲る。
+`background_thinking` の実行中に前景サイクルが待機に入った場合、server は思考前観測後、入力解釈後、状態更新後に協調的に中断できる。入口審査や発話重複確認の結果にかかわらず、interval の消費や短期再試行の設定の直前にも前景サイクルの待機を確認する。
+中断時は、取得済みの観測と候補の選択結果を記録し、間隔の起点と再試行時刻を保持して前景サイクルへ譲る。中断したサイクルの記憶統合は省き、前景サイクルの終了後は通常の到来判定に従う。保留候補の再評価回数の扱いは [判断と行動.md](判断と行動.md#保留意図) を正とする。
 ユーザー入力開始時、server は active / due `autonomous_run` を `paused_by_user_interaction` として pause する。
 in-flight capability result は受け取るが、ユーザー向け応答中は run の次 step を進めない。
 ユーザー応答後、pause 理由が `paused_by_user_interaction` の run を再開する。
