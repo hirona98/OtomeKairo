@@ -313,7 +313,7 @@ source ごとの `supported_controls.camera.ptz.operations` と `amounts` は so
 `state_policy` は少なくとも次を持つ。
 
 - `creates_ongoing_action`: capability request を `ongoing_action` に結びつけるか
-- `blocks_parallel_capability`: 同系統の result 待ち中に並列実行を止めるか
+- `blocks_parallel_capability`: 同系統の result 待ち中に並列実行を止めるか。`vision.capture` の取得単位は [視覚機能](視覚機能.md#visionsource) を正とする。
 - `result_context_hook`: accepted async result を follow-up 入力へ意味付けするときの hook 名
 - `followup_hint_hook`: follow-up 結果要約や runtime state 要約を作る hook 名
 - `allow_followup_capability_requests`: result follow-up で同一目的の capability 連鎖を許可する例外条件

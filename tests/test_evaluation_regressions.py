@@ -73,7 +73,7 @@ class EvaluationRegressionTests(unittest.TestCase):
                 "otomekairo.llm.client.complete_text"
             ) as complete:
                 self.service._collect_capture_images(state=self.state, acquisition=acquisition,
-                                                     capability_response=response, target=target)
+                                                     capability_response=response, received_at=NOW, target=target)
                 complete.return_value = json.dumps(input_payload(observations=[{
                     "observation_ref": acquisition.images[0].observation_id, **visual_result,
                 }]))

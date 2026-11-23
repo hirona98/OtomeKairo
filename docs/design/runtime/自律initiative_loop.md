@@ -235,7 +235,7 @@ LLM の自由文をそのまま状態遷移へ使わない。
 `wake / background_thinking` の入力文は、観測、`drive_state`、直近文脈、候補を合わせて、関わる、保留する、見送る、能力を使うのどれが自然かを評価する自律判断機会を表す。
 身体状態は body context、body capability result、明示的な身体状態 source を根拠にする。
 予定状態は schedule context、schedule capability result、明示的な予定 source を根拠にする。
-`wake_policy.observations` は 定期思考 の判断前に enabled かつ接続中の項目を取得する。独立した `vision_source_id` 同士は並行取得でき、結果は定義順で保持する。
+`wake_policy.observations` は 定期思考 の判断前に enabled かつ接続中の項目を取得する。解決済みの `vision_source_id` が互いに異なるときは並行取得し、同じ source を指す項目が含まれる場合は定義順に取得する。取得した画像と結果は定義順で保持する。
 visual capture の source、result、保存、inspection の詳細は [../capability/視覚機能.md](../capability/視覚機能.md) を正とする。
 思考前観測 の運用時刻は `wake_policy` と process-local runtime で扱い、成功結果は内部観測と自律判断の材料として扱う。
 定期思考の間隔の起点と、対象 vision source が未接続のときの扱いは [../api/状態と設定.md](../api/状態と設定.md) を正とする。

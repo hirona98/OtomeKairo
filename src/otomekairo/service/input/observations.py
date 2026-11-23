@@ -21,7 +21,7 @@ class ServiceInputObservationsMixin:
         )
 
     def _collect_capture_images(self, *, state: dict[str, Any], acquisition: ObservationAcquisition,
-                                capability_response: dict[str, Any], target: dict[str, Any],
+                                capability_response: dict[str, Any], received_at: str, target: dict[str, Any],
                                 comparison: dict[str, Any] | None = None) -> None:
         metadata = capability_response["client_context"]
         source_id = metadata["vision_source_id"]
@@ -35,7 +35,7 @@ class ServiceInputObservationsMixin:
             acquisition.add_image(
                 data_uri=image, source_ref=source_id, source_kind=source_kind, source_label=metadata["source_label"],
                 source_owner=visual_source_owner(source_kind), place_ref=place_ref, origin_kind="vision_capture",
-                observed_at=capability_response["captured_at"], received_at=self._now_iso(), time_basis="captured",
+                observed_at=capability_response["captured_at"], received_at=received_at, time_basis="captured",
                 target=target, comparison=comparison,
                 place_name=next(p["display_name"] for p in state["environment_settings"]["places"] if p["place_ref"] == place_ref) if place_ref is not None else None,
             )

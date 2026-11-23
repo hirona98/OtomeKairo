@@ -483,7 +483,7 @@ response:
 | `no_binding` | 実行できる接続 client がない |
 | `permission_denied` | 必要権限を満たす接続主体がない |
 | `paused` | server 側で一時停止している |
-| `busy` | 同じ capability が結果待ちである |
+| `busy` | 対象の capability または視覚 source が結果待ちである |
 | `unavailable` | 動的一時 unavailable の理由が詳細化されていない |
 | `dispatch_failed` | 直近の配送失敗により一時的に実行不可である |
 | `request_timeout` | 直近の result timeout により一時的に実行不可である |
@@ -499,6 +499,7 @@ response:
 `supported_controls` は credential、内部 URL、機器 API 名、角度を含まない。
 `kind=camera` かつ `source_owner=self` の source は、対応する `camera_source_status` を返す。
 対応する camera source が無効の場合、source または capability の `unavailable_reason` に `camera_source_disabled` を出す。
+`vision.capture` の `vision_sources[]` は source ごとの利用可否を示す。利用可能な source があり、行動の並列制限も満たす場合は capability 全体の `available` が `true` になる。`state.busy` は実行中の要求または結果待ちの行動があれば `true` になり、要求が複数なら `state.busy_request_id / busy_action_id` は `null` になる。
 
 `binding.status` は次のいずれかである。
 

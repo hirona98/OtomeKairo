@@ -197,7 +197,7 @@ class ServiceCapabilityMixin:
             current_time=current_time,
             state_policy=state_policy,
             vision_source_id=(
-                input_payload.get("vision_source_id")
+                input_payload["vision_source_id"].strip()
                 if capability_id == "vision.capture"
                 else None
             ),
@@ -253,47 +253,65 @@ class ServiceCapabilityMixin:
                     "attempts": attempts,
                 }
 
-        action_seed = None
-        if track_ongoing_action:
-            action_seed = self._begin_capability_ongoing_action(
+        with self._capability_request_lock:
+            if capability_id == "vision.capture":
+                source_id = vision_source.get("vision_source_id") if isinstance(vision_source, dict) else None
+                if not isinstance(source_id, str) or not source_id.strip():
+                    raise ValueError("vision.capture requires a resolved vision source.")
+                vision_source_id = source_id.strip()
+                self._validate_capability_runtime_dispatchable(
+                    memory_set_id=memory_set_id,
+                    capability_id=capability_id,
+                    current_time=current_time,
+                    state_policy=state_policy,
+                    vision_source_id=vision_source_id,
+                )
+                if vision_source_id in self._pending_vision_capture_requests_by_source():
+                    raise CapabilityUnavailableError(
+                        f"Vision source is busy: {vision_source_id}",
+                        reason_code="busy",
+                        unavailable_reason="busy",
+                    )
+            action_seed = None
+            if track_ongoing_action:
+                action_seed = self._begin_capability_ongoing_action(
+                    memory_set_id=memory_set_id,
+                    capability_id=capability_id,
+                    manifest=manifest,
+                    current_time=current_time,
+                    timeout_ms=timeout_ms,
+                    goal_summary=goal_summary,
+                )
+            request_record = self._build_capability_request_record(
                 memory_set_id=memory_set_id,
                 capability_id=capability_id,
-                manifest=manifest,
-                current_time=current_time,
+                target_client_id=target_client_id,
+                input_payload=input_payload,
                 timeout_ms=timeout_ms,
-                goal_summary=goal_summary,
+                current_time=current_time,
+                manifest=manifest,
+                action_seed=action_seed,
+                wait_for_response=wait_for_response,
+                vision_source=vision_source if isinstance(vision_source, dict) else None,
+                desktop_capture=desktop_capture,
+                mcp_server=mcp_server if isinstance(mcp_server, dict) else None,
+                mcp_tool=mcp_tool if isinstance(mcp_tool, dict) else None,
+                source_current_input=source_current_input,
+                assistant_message_target_client_id=assistant_message_target_client_id,
+                autonomous_run_id=autonomous_run_id,
+                pre_send_check=pre_send_check,
+                source_visual_observations=source_visual_observations,
             )
-        request_record = self._build_capability_request_record(
-            memory_set_id=memory_set_id,
-            capability_id=capability_id,
-            target_client_id=target_client_id,
-            input_payload=input_payload,
-            timeout_ms=timeout_ms,
-            current_time=current_time,
-            manifest=manifest,
-            action_seed=action_seed,
-            wait_for_response=wait_for_response,
-            vision_source=vision_source if isinstance(vision_source, dict) else None,
-            desktop_capture=desktop_capture,
-            mcp_server=mcp_server if isinstance(mcp_server, dict) else None,
-            mcp_tool=mcp_tool if isinstance(mcp_tool, dict) else None,
-            source_current_input=source_current_input,
-            assistant_message_target_client_id=assistant_message_target_client_id,
-            autonomous_run_id=autonomous_run_id,
-            pre_send_check=pre_send_check,
-            source_visual_observations=source_visual_observations,
-        )
-        pending = {
-            "event": threading.Event(),
-            "response": None,
-            "request_record": request_record,
-            "failure": None,
-        }
-        request_id = request_record["request_id"]
-        with self._capability_request_lock:
+            pending = {
+                "event": threading.Event(),
+                "response": None,
+                "request_record": request_record,
+                "failure": None,
+            }
+            request_id = request_record["request_id"]
             self._pending_capability_requests[request_id] = pending
-            # 送信直後に結果が返っても busy が残留しないよう、配送前に busy を立てる。
-            self._set_capability_runtime_busy(request_record=request_record)
+            if capability_id != "vision.capture":
+                self._set_capability_runtime_busy(request_record=request_record)
 
         # client へ capability request を配送する。
         sent = self._event_stream_registry.send_to_client(
@@ -407,11 +425,12 @@ class ServiceCapabilityMixin:
             except ValueError as exc:
                 raise CapabilityResultValidationError(str(exc)) from exc
 
-            self._clear_capability_runtime_busy(
-                capability_id=capability_id,
-                request_id=request_id,
-                action_id=request_record.get("action_id"),
-            )
+            if capability_id != "vision.capture":
+                self._clear_capability_runtime_busy(
+                    capability_id=capability_id,
+                    request_id=request_id,
+                    action_id=request_record.get("action_id"),
+                )
             response = {
                 "request_id": request_id,
                 "capability_id": capability_id,
@@ -1401,9 +1420,18 @@ class ServiceCapabilityMixin:
         vision_source_id: str,
         paused: bool,
     ) -> None:
-        with self._runtime_state_lock:
+        with self._capability_request_lock, self._runtime_state_lock:
             entry = self._vision_source_runtime_state.setdefault(vision_source_id, {})
             entry["paused"] = paused
+
+    def _pending_vision_capture_requests_by_source(self) -> dict[str, dict[str, Any]]:
+        with self._capability_request_lock:
+            return {
+                record["vision_source_id"]: record
+                for pending in self._pending_capability_requests.values()
+                if isinstance(record := pending.get("request_record"), dict)
+                and record.get("capability_id") == "vision.capture"
+            }
 
     def _vision_source_runtime_paused(self, *, vision_source_id: str) -> bool:
         with self._runtime_state_lock:
@@ -1429,17 +1457,15 @@ class ServiceCapabilityMixin:
         state_policy: dict[str, Any],
         vision_source_id: str | None = None,
     ) -> None:
-        if (
-            capability_id == "vision.capture"
-            and isinstance(vision_source_id, str)
-            and self._vision_source_runtime_paused(vision_source_id=vision_source_id)
-        ):
-            raise CapabilityUnavailableError(
-                f"Vision source is paused: {vision_source_id}",
-                reason_code="paused",
-                unavailable_reason="paused",
-            )
-        if capability_id == "vision.capture" and isinstance(vision_source_id, str):
+        if capability_id == "vision.capture":
+            if not isinstance(vision_source_id, str) or not vision_source_id:
+                raise ValueError("vision.capture requires vision_source_id.")
+            if self._vision_source_runtime_paused(vision_source_id=vision_source_id):
+                raise CapabilityUnavailableError(
+                    f"Vision source is paused: {vision_source_id}",
+                    reason_code="paused",
+                    unavailable_reason="paused",
+                )
             reason = self._vision_source_runtime_unavailable_reason(
                 vision_source_id=vision_source_id, current_time=current_time,
             )
@@ -1449,6 +1475,7 @@ class ServiceCapabilityMixin:
                     reason_code="temporarily_unavailable",
                     unavailable_reason=reason,
                 )
+            return
         dispatch_block = self._capability_runtime_dispatch_block(
             memory_set_id=memory_set_id,
             capability_id=capability_id,
@@ -1779,6 +1806,24 @@ class ServiceCapabilityMixin:
             capability_request_summary=self._capability_request_summary(request_record, status=reason_code),
             ongoing_action_transition_summary=summary,
         )
+        state_policy = self._capability_state_policy(capability_id)
+        cooldown_key = (
+            "unavailable_seconds_on_timeout"
+            if reason_code == "request_timeout"
+            else "unavailable_seconds_on_dispatch_failure"
+        )
+        self._mark_capability_runtime_failure(
+            capability_id=capability_id,
+            current_time=current_time,
+            failure_summary=reason_summary,
+            unavailable_reason=reason_code,
+            vision_source_id=request_record.get("vision_source_id"),
+            unavailable_seconds=int(state_policy.get(cooldown_key) or 0),
+        )
+        if capability_id != "vision.capture":
+            self._clear_capability_runtime_busy(
+                capability_id=capability_id, request_id=request_id, action_id=request_record.get("action_id"),
+            )
         return pending, {
             **transition,
             "terminal_kind": "interrupted",
@@ -1802,19 +1847,6 @@ class ServiceCapabilityMixin:
         current_time = transition["current_time"]
         timed_out = reason_code == "request_timeout"
         try:
-            self._clear_capability_runtime_busy(
-                capability_id=capability_id, request_id=request_id, action_id=request_record.get("action_id"),
-            )
-            state_policy = self._capability_state_policy(capability_id)
-            cooldown_key = "unavailable_seconds_on_timeout" if timed_out else "unavailable_seconds_on_dispatch_failure"
-            self._mark_capability_runtime_failure(
-                capability_id=capability_id,
-                current_time=current_time,
-                failure_summary=transition["terminal_reason"],
-                unavailable_reason=reason_code,
-                vision_source_id=request_record.get("vision_source_id"),
-                unavailable_seconds=int(state_policy.get(cooldown_key) or 0),
-            )
             self._finish_capability_ongoing_action(**transition)
             if timed_out and isinstance(request_record.get("autonomous_run_id"), str):
                 self._mark_autonomous_run_capability_wait_interrupted(

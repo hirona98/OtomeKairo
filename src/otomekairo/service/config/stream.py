@@ -793,35 +793,47 @@ class ServiceConfigStreamMixin:
             and active_ongoing_action.get("last_capability_id") != capability_id
         )
         paused = runtime_state.get("paused") is True
-        busy = runtime_state.get("busy") is True or same_capability_waiting
+        capability_busy = runtime_state.get("busy") is True or same_capability_waiting
+        busy = capability_busy
+        busy_request_id = runtime_state.get("busy_request_id")
+        busy_action_id = runtime_state.get("busy_action_id")
         unavailable_active = runtime_state.get("unavailable_active") is True
         available = (
             bool(bound_client_ids)
             and not missing_permissions
             and not paused
-            and not busy
+            and not capability_busy
             and not unavailable_active
             and not parallel_blocked
         )
         normalized_vision_sources = self._inspection_vision_sources(vision_sources)
         if capability_id == "vision.capture":
+            pending_by_source = self._pending_vision_capture_requests_by_source()
+            busy = capability_busy or bool(pending_by_source)
+            if len(pending_by_source) == 1:
+                pending_request = next(iter(pending_by_source.values()))
+                busy_request_id = pending_request["request_id"]
+                busy_action_id = pending_request["action_id"]
+            elif pending_by_source:
+                busy_request_id = None
+                busy_action_id = None
             for source in normalized_vision_sources:
-                source_id = source.get("vision_source_id")
-                source_paused = (
-                    isinstance(source_id, str)
-                    and self._vision_source_runtime_paused(vision_source_id=source_id)
-                )
+                source_id = source["vision_source_id"]
+                source_paused = self._vision_source_runtime_paused(vision_source_id=source_id)
                 source["paused"] = source_paused
                 if source_paused:
                     source["available"] = False
                     source["unavailable_reason"] = "paused"
-                elif isinstance(source_id, str):
+                elif source["available"]:
                     source_unavailable_reason = self._vision_source_runtime_unavailable_reason(
                         vision_source_id=source_id, current_time=current_time,
                     )
                     if source_unavailable_reason is not None:
                         source["available"] = False
                         source["unavailable_reason"] = source_unavailable_reason
+                    elif source_id in pending_by_source:
+                        source["available"] = False
+                        source["unavailable_reason"] = "busy"
         if capability_id == "camera.ptz":
             normalized_vision_sources = self._camera_ptz_inspection_vision_sources(
                 vision_sources=normalized_vision_sources,
@@ -852,7 +864,7 @@ class ServiceConfigStreamMixin:
                 unavailable_reason = "paused"
             elif unavailable_active:
                 unavailable_reason = runtime_state.get("unavailable_reason") or "unavailable"
-            elif busy:
+            elif capability_busy:
                 unavailable_reason = "busy"
             elif not bound_client_ids:
                 unavailable_reason = "no_binding"
@@ -889,8 +901,8 @@ class ServiceConfigStreamMixin:
             "state": {
                 "paused": paused,
                 "busy": busy,
-                "busy_request_id": runtime_state.get("busy_request_id"),
-                "busy_action_id": runtime_state.get("busy_action_id"),
+                "busy_request_id": busy_request_id,
+                "busy_action_id": busy_action_id,
                 "last_failure_at": runtime_state.get("last_failure_at"),
                 "last_failure_summary": runtime_state.get("last_failure_summary"),
                 "last_result_at": runtime_state.get("last_result_at"),

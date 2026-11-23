@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from typing import Any
 
 from otomekairo.observations.acquisition import ObservationAcquisition
 from otomekairo.observations.models import SourceReport
-
-from typing import Any
 
 from otomekairo.llm.client import LLMError
 from otomekairo.service.capability import CapabilityDispatchError
@@ -31,6 +31,14 @@ WAKE_OBSERVATION_FAILURE_CODES = frozenset(
 )
 
 
+@dataclass(frozen=True, slots=True)
+class _WakeObservationCapture:
+    observation: dict[str, Any]
+    response: dict[str, Any]
+    received_at: str
+    previous_runtime: dict[str, Any]
+
+
 class ServiceInputWakeObservationMixin:
     def _run_wake_policy_observations(
         self,
@@ -47,50 +55,68 @@ class ServiceInputWakeObservationMixin:
             return client_context
 
         cycle_label = self._debug_cycle_label(cycle_id)
-        runnable: list[dict[str, Any]] = []
-        for observation in observations:
+        runnable: list[tuple[int, dict[str, Any], dict[str, Any] | None]] = []
+        results: dict[int, _WakeObservationCapture | dict[str, Any] | SourceReport] = {}
+        for index, observation in enumerate(observations):
             if for_background_thinking and self._wake_observation_source_is_disconnected(observation):
                 source_id = observation["input"]["vision_source_id"]
-                acquisition.reports.append(SourceReport(source_id, None, source_id, None,
-                                                         "failed", started_at, "source_unavailable"))
+                results[index] = SourceReport(
+                    source_id, None, source_id, None, "failed", started_at, "source_unavailable",
+                )
                 continue
-            runnable.append(observation)
+            input_payload = observation.get("input")
+            resolved_input = self._resolve_wake_policy_observation_input(
+                capability_id=self._client_context_text(observation.get("capability_id"), limit=80) or "unknown",
+                input_payload=input_payload,
+            ) if isinstance(input_payload, dict) else None
+            runnable.append((index, observation, resolved_input))
 
-        # 独立した vision source が複数ある場合は並列取得し、結果は定義順で反映する。
-        if self._can_run_wake_observations_in_parallel(runnable):
+        source_ids = [
+            resolved_input["vision_source_id"]
+            for _, observation, resolved_input in runnable
+            if observation.get("capability_id") == "vision.capture" and resolved_input is not None
+        ]
+        # I/O のみを並列化し、画像と結果の反映は定義順に行う。
+        if len(source_ids) > 1 and len(set(source_ids)) == len(source_ids):
             with ThreadPoolExecutor(
                 max_workers=len(runnable),
                 thread_name_prefix="otomekairo-wake-obs",
             ) as executor:
-                futures = [
-                    executor.submit(
+                futures = {
+                    index: executor.submit(
                         self._run_wake_policy_observation,
-                        acquisition=acquisition,
                         state=state,
-                        started_at=started_at,
                         observation=observation,
-                        cycle_id=cycle_id,
+                        resolved_input=resolved_input,
                     )
-                    for observation in runnable
-                ]
-                raw_results = [(observation, future.result()) for observation, future in zip(runnable, futures, strict=True)]
+                    for index, observation, resolved_input in runnable
+                }
+                results.update((index, future.result()) for index, future in futures.items())
         else:
-            raw_results = [
-                (
-                    observation,
-                    self._run_wake_policy_observation(
-                        acquisition=acquisition,
-                        state=state,
-                        started_at=started_at,
-                        observation=observation,
-                        cycle_id=cycle_id,
-                    ),
+            for index, observation, resolved_input in runnable:
+                results[index] = self._run_wake_policy_observation(
+                    state=state,
+                    observation=observation,
+                    resolved_input=resolved_input,
                 )
-                for observation in runnable
-            ]
 
         summaries: list[dict[str, Any]] = []
-        for observation, summary in raw_results:
+        for index, observation in enumerate(observations):
+            result = results[index]
+            if isinstance(result, SourceReport):
+                acquisition.reports.append(result)
+                continue
+            if isinstance(result, _WakeObservationCapture):
+                summary = self._apply_wake_policy_observation_result(
+                    acquisition=acquisition,
+                    state=state,
+                    observation=result.observation,
+                    capability_response=result.response,
+                    received_at=result.received_at,
+                    previous_observation_runtime=result.previous_runtime,
+                )
+            else:
+                summary = result
             if (
                 for_background_thinking
                 and summary.get("failure_code") == "source_unavailable"
@@ -124,20 +150,6 @@ class ServiceInputWakeObservationMixin:
         if visual_signals:
             next_context["visual_observation_signals"] = visual_signals
         return next_context
-
-    def _can_run_wake_observations_in_parallel(self, observations: list[dict[str, Any]]) -> bool:
-        if len(observations) < 2:
-            return False
-        source_keys: list[str] = []
-        for observation in observations:
-            input_payload = observation.get("input")
-            if not isinstance(input_payload, dict):
-                return False
-            source_id = input_payload.get("vision_source_id")
-            if not isinstance(source_id, str) or not source_id.strip():
-                return False
-            source_keys.append(source_id.strip())
-        return len(set(source_keys)) == len(source_keys)
 
     def _enabled_wake_policy_observations(self, state: dict[str, Any]) -> list[dict[str, Any]]:
         wake_policy = state.get("wake_policy")
@@ -209,12 +221,10 @@ class ServiceInputWakeObservationMixin:
     def _run_wake_policy_observation(
         self,
         *,
-        acquisition: ObservationAcquisition,
         state: dict[str, Any],
-        started_at: str,
         observation: dict[str, Any],
-        cycle_id: str | None,
-    ) -> dict[str, Any]:
+        resolved_input: dict[str, Any] | None,
+    ) -> _WakeObservationCapture | dict[str, Any]:
         observation_id = self._client_context_text(observation.get("observation_id"), limit=96) or "observation:unknown"
         capability_id = self._client_context_text(observation.get("capability_id"), limit=80) or "unknown"
         input_payload = observation.get("input")
@@ -224,20 +234,12 @@ class ServiceInputWakeObservationMixin:
                 failure_code="invalid_input",
                 reason_summary="思考前観測 input が不正。",
             )
-        resolved_input_payload = self._resolve_wake_policy_observation_input(
-            capability_id=capability_id,
-            input_payload=input_payload,
-        )
-        if resolved_input_payload is None:
+        if resolved_input is None:
             return self._wake_policy_observation_failure_summary(
                 observation=observation,
                 failure_code="source_unavailable",
                 reason_summary="対象 vision source を接続中 source へ一意に解決できない。",
             )
-        resolved_observation = {
-            **observation,
-            "input": resolved_input_payload,
-        }
         with self._runtime_state_lock:
             previous_observation_runtime = dict(
                 self._wake_observation_runtime_state.get(observation_id.strip(), {})
@@ -247,7 +249,7 @@ class ServiceInputWakeObservationMixin:
             capability_response = self._dispatch_capability_request(
                 memory_set_id=state["selected_memory_set_id"],
                 capability_id=capability_id,
-                input_payload=resolved_input_payload,
+                input_payload=resolved_input,
                 current_time=self._now_iso(),
                 goal_summary=f"思考前観測 {observation_id}",
                 wait_for_response=True,
@@ -273,14 +275,11 @@ class ServiceInputWakeObservationMixin:
                 failure_code="invalid_result",
                 reason_summary="capability response が空。",
             )
-        return self._apply_wake_policy_observation_result(
-            acquisition=acquisition,
-            state=state,
-            started_at=started_at,
-            observation=resolved_observation,
-            capability_response=capability_response,
-            cycle_id=cycle_id,
-            previous_observation_runtime=previous_observation_runtime,
+        return _WakeObservationCapture(
+            observation={**observation, "input": resolved_input},
+            response=capability_response,
+            received_at=self._now_iso(),
+            previous_runtime=previous_observation_runtime,
         )
 
     def _wake_observation_source_is_disconnected(self, observation: dict[str, Any]) -> bool:
@@ -314,7 +313,7 @@ class ServiceInputWakeObservationMixin:
             return None
         normalized_source_id = vision_source_id.strip()
         if isinstance(self._event_stream_registry.get_vision_source(normalized_source_id), dict):
-            return dict(input_payload)
+            return {**input_payload, "vision_source_id": normalized_source_id}
 
         resolved_source = self._resolve_wake_policy_vision_source_from_stale_id(normalized_source_id)
         if not isinstance(resolved_source, dict):
@@ -345,10 +344,9 @@ class ServiceInputWakeObservationMixin:
         *,
         acquisition: ObservationAcquisition,
         state: dict[str, Any],
-        started_at: str,
         observation: dict[str, Any],
         capability_response: dict[str, Any],
-        cycle_id: str | None,
+        received_at: str,
         previous_observation_runtime: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         capability_id = self._capability_result_capability_id(capability_response)
@@ -387,7 +385,7 @@ class ServiceInputWakeObservationMixin:
         )
         if summary["status"] == "succeeded":
             self._collect_capture_images(
-                state=state, acquisition=acquisition, capability_response=capability_response,
+                state=state, acquisition=acquisition, capability_response=capability_response, received_at=received_at,
                 target=summary, comparison=self._build_visual_observation_change_context(previous_observation_runtime),
             )
         transition = self._finish_wake_policy_observation_ongoing_action(

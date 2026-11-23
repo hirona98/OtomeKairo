@@ -300,14 +300,16 @@ class WakeObservationSourceReadyTests(unittest.TestCase):
             observed.append(kwargs["observation"]["input"]["vision_source_id"])
             return {
                 "observation_id": kwargs["observation"]["observation_id"],
+                "vision_source_id": kwargs["observation"]["input"]["vision_source_id"],
                 "status": "succeeded",
                 "visual_summary_text": "観測した。",
             }
 
         with patch.object(self.service, "_run_wake_policy_observation", side_effect=observe):
             context = self._run_periodic_observations(state)
-        self.assertEqual(observed, ["vision_source:console-x:desktop", "vision_source:対面カメラ"])
-        self.assertEqual(len(context["wake_observations"]), 2)
+        expected = ["vision_source:console-x:desktop", "vision_source:対面カメラ"]
+        self.assertCountEqual(observed, expected)
+        self.assertEqual([item["vision_source_id"] for item in context["wake_observations"]], expected)
 
     def test_disconnection_before_result_recording_is_omitted(self) -> None:
         state = _interval_state()

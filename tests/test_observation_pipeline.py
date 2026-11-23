@@ -83,7 +83,7 @@ def test_clock_skewed_capture_reaches_interpretation_decision_and_saved_record(s
 
     def capture(**kwargs):
         service._collect_capture_images(
-            state=kwargs["state"], acquisition=kwargs["acquisition"],
+            state=kwargs["state"], acquisition=kwargs["acquisition"], received_at=STAMP,
             capability_response={"captured_at": captured_at, "images": [IMAGE], "client_context": {
                 "vision_source_id": "vision_source:desktop", "source_kind": "desktop", "source_label": "画面",
             }}, target={"source_kind": "desktop", "source_label": "画面", "vision_source_id": "vision_source:desktop"},

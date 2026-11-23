@@ -89,8 +89,6 @@ class DesktopCaptureTests(DesktopCaptureFixture, unittest.TestCase):
         }
         with (
             patch.object(self.service, "_select_capability_target", return_value={"target_client_id": "console-first", "vision_source": source}),
-            patch.object(self.service, "_validate_capability_runtime_dispatchable"),
-            patch.object(self.service, "_set_capability_runtime_busy"),
             patch.object(self.service._event_stream_registry, "send_to_client", return_value=True) as send,
         ):
             result = self.service._dispatch_capability_request(
@@ -109,11 +107,24 @@ class DesktopCaptureTests(DesktopCaptureFixture, unittest.TestCase):
         first_record, first_event = self.dispatch("desktop")
         first_policy = deepcopy(first_event["data"]["desktop_capture"])
         self.save_policy(self.policy)
+        self.assertEqual(self.service._capability_request_event_data(first_record)["desktop_capture"], first_policy)
+        accepted = self.service._accept_capability_result(
+            capability_id="vision.capture",
+            request_id=first_record["request_id"],
+            client_id="console-first",
+            result_payload={
+                "images": [], "captured_at": None, "error": "capture skipped (idle)",
+                "client_context": {
+                    "vision_source_id": "vision_source:desktop", "source_kind": "desktop", "source_label": "desktop",
+                },
+            },
+            current_time=self.service._now_iso(),
+        )
+        self.assertIsNotNone(accepted)
         second_record, second_event = self.dispatch("desktop")
         self.assertEqual(second_event["data"]["desktop_capture"], self.policy)
         self.assertEqual(second_record["desktop_capture"], self.policy)
         self.assertEqual(first_record["desktop_capture"], first_policy)
-        self.assertEqual(self.service._capability_request_event_data(first_record)["desktop_capture"], first_policy)
         self.assertNotIn("desktop_capture", second_record["input"])
 
     def test_camera_and_virtual_requests_do_not_include_desktop_policy(self) -> None:

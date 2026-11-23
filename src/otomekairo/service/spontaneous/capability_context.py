@@ -146,7 +146,8 @@ class ServiceSpontaneousCapabilityContextMixin:
         if hook_name == "vision_capture":
             if capability_response.get("images"):
                 self._collect_capture_images(state=state, acquisition=acquisition,
-                                             capability_response=capability_response, target=observation_summary,
+                                             capability_response=capability_response, received_at=self._now_iso(),
+                                             target=observation_summary,
                                              comparison=visual_observation_change_context)
             else:
                 metadata = capability_response["client_context"]

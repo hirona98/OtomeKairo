@@ -306,7 +306,7 @@ class VisionCaptureSkipResultTests(unittest.TestCase):
         summary = self.service._apply_wake_policy_observation_result(
             acquisition=ObservationAcquisition("memory_set:test", 300, self.service.store.allocate_id),
             state={"selected_memory_set_id": "memory_set:test"},
-            started_at="2026-08-14T12:00:00+09:00",
+            received_at="2026-08-14T12:00:00+09:00",
             observation={
                 "observation_id": "observation:main_desktop",
                 "capability_id": "vision.capture",
@@ -317,7 +317,6 @@ class VisionCaptureSkipResultTests(unittest.TestCase):
                 "error": VISION_CAPTURE_SKIPPED_EXCLUDED_WINDOW_TITLE,
                 "images": [],
             },
-            cycle_id=None,
         )
         self.assertEqual(summary["status"], "skipped")
         self.assertEqual(called, [])
