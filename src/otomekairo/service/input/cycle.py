@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
 from otomekairo.llm.client import LLMError
@@ -172,8 +171,6 @@ class ServiceInputCycleMixin:
         except Exception:  # noqa: BLE001
             self._end_user_response_cycle()
             raise
-        prefetched_ws_executor: ThreadPoolExecutor | None = None
-        prefetched_reported_states_future: Future[dict[str, Any]] | None = None
         try:
             if not cancel_autonomous_runs:
                 self._apply_autonomous_run_intervention(
@@ -187,18 +184,6 @@ class ServiceInputCycleMixin:
                     recent_turns=recent_turns,
                     cycle_id=cycle_id,
                     current_time=self._now_iso(),
-                )
-            if input_text.strip():
-                # 本人報告抽出は観測・入力解釈に依存しないため、視覚取得の裏で先行実行する。
-                prefetched_ws_executor = ThreadPoolExecutor(
-                    max_workers=1,
-                    thread_name_prefix="otomekairo-ws-select",
-                )
-                prefetched_reported_states_future = prefetched_ws_executor.submit(
-                    self.llm.generate_world_state_source_selection,
-                    model_config=state["model_presets"][state["selected_model_preset_id"]],
-                    persona_context=self._build_selected_persona_context(state=state, role="world_state"),
-                    input_text=input_text,
                 )
             acquisition = self._new_observation_acquisition(state)
             # 会話ごとに感覚を更新してから、入力解釈と行動判断へ進む。
@@ -237,7 +222,6 @@ class ServiceInputCycleMixin:
                 client_context=current_client_context,
                 interaction_context=interaction_context,
                 observation_summary=observation_summary,
-                prefetched_reported_states_future=prefetched_reported_states_future,
             )
 
             # 成功
@@ -338,10 +322,6 @@ class ServiceInputCycleMixin:
                 ongoing_action_transition_summary=ongoing_action_transition_summary,
             )
         finally:
-            if prefetched_reported_states_future is not None:
-                prefetched_reported_states_future.cancel()
-            if prefetched_ws_executor is not None:
-                prefetched_ws_executor.shutdown(wait=True, cancel_futures=True)
             if "acquisition" in locals():
                 acquisition.close()
             self._end_user_response_cycle()

@@ -54,20 +54,17 @@ sequenceDiagram
     end
 
     Note over C,D: 1. 観測取得・資料と最新センサー報告のsnapshot確定
-    par 観測取得と入力解釈
-        C->>L: 会話・元画像・測定値を統合解釈（input_interpretation）
-        L-->>C: 想起方針・回答根拠契約・観測説明と変化
-        C->>D: 視覚記録・sensor eventを一取引で保存
-    and 空でない人物発話がある場合の先読み
-        opt 空でない人物発話がある
-            C->>L: 世界状態に使う本人報告を選別<br>（world_state_source_selection）
-            L-->>C: 更新根拠となる報告
-        end
-    end
+    C->>L: 会話・元画像・測定値を統合解釈（input_interpretation）
+    L-->>C: 想起方針・回答根拠契約・観測説明と変化
+    C->>D: 視覚記録・sensor eventを一取引で保存
 
     Note over C,D: 2. 状態更新と想起・回答根拠取得（並行実行）
     par 世界状態・活動状態の更新
         Note over C,D: 現在状態の取得時には、期限切れの失効も DB に反映する
+        opt 空でない人物発話がある
+            C->>L: 世界状態に使う本人報告を選別<br>（world_state_source_selection）
+            L-->>C: 更新根拠となる報告
+        end
         opt 観測要約・能力結果・状態更新の根拠のいずれかがある
             C->>L: 世界状態を生成<br>（world_state）
             L-->>C: 状態候補と根拠判定

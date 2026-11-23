@@ -226,7 +226,6 @@ class ServiceInputPipelineMixin:
         reference_context: dict[str, Any] | None = None,
         recent_interactions: list[dict[str, Any]] | None = None,
         is_api_request: bool = False,
-        prefetched_reported_states_future: Any | None = None,
     ) -> dict[str, Any]:
         cycle_label = self._debug_cycle_label(cycle_id)
         current_client_context = client_context if client_context is not None else {}
@@ -283,8 +282,6 @@ class ServiceInputPipelineMixin:
                 "capability_request_summary": capability_request_summary,
                 "cycle_label": cycle_label,
             }
-            if prefetched_reported_states_future is not None:
-                refresh_kwargs["prefetched_reported_states_future"] = prefetched_reported_states_future
             with ThreadPoolExecutor(max_workers=2, thread_name_prefix="otomekairo-pipeline") as executor:
                 states_future = executor.submit(self._refresh_observation_states, **refresh_kwargs)
                 recall_future = executor.submit(
@@ -880,29 +877,26 @@ class ServiceInputPipelineMixin:
     def _refresh_observation_states(self, *, state, started_at, input_text, current_input,
                                     recent_turns, trigger_kind, client_context, cycle_id,
                                     selected_candidate, observation_summary, capability_request_summary,
-                                    cycle_label, prefetched_reported_states_future=None):
-        world_state_kwargs: dict[str, Any] = {
-            "state": state,
-            "started_at": started_at,
-            "input_text": input_text,
-            "trigger_kind": trigger_kind,
-            "client_context": client_context,
-            "cycle_id": cycle_id,
-            "selected_candidate": selected_candidate,
-            "observation_summary": observation_summary,
-            "capability_request_summary": capability_request_summary,
-            "persona_context": self._build_selected_persona_context(state=state, role="world_state"),
-            "current_person_ref": (
+                                    cycle_label):
+        world_state_trace, foreground_world_state = self._refresh_world_state_context(
+            state=state,
+            started_at=started_at,
+            input_text=input_text,
+            trigger_kind=trigger_kind,
+            client_context=client_context,
+            cycle_id=cycle_id,
+            selected_candidate=selected_candidate,
+            observation_summary=observation_summary,
+            capability_request_summary=capability_request_summary,
+            persona_context=self._build_selected_persona_context(state=state, role="world_state"),
+            current_person_ref=(
                 current_input.sender_ref
                 if current_input.sender_ref is not None
                 else current_input.participant_refs[0]
                 if current_input.participant_refs
                 else None
             ),
-        }
-        if prefetched_reported_states_future is not None:
-            world_state_kwargs["prefetched_reported_states_future"] = prefetched_reported_states_future
-        world_state_trace, foreground_world_state = self._refresh_world_state_context(**world_state_kwargs)
+        )
         activity_context, activity_trace = self._refresh_activity_context(
             state=state,
             started_at=started_at,

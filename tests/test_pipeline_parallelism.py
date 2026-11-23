@@ -49,24 +49,24 @@ class PipelineParallelismTests(unittest.TestCase):
         }
         self.state["camera_sources"] = {}
 
-    def test_world_state_source_selection_prefetches_in_parallel_with_observations(self) -> None:
-        barrier = threading.Barrier(2, timeout=2.0)
-        selection_calls = 0
+    def test_world_state_source_selection_runs_once_after_interpretation_in_parallel_with_recall(self) -> None:
+        self.state["wake_policy"]["observations"] = []
+        barrier = threading.Barrier(2, timeout=5.0)
+        interpretation_complete = threading.Event()
+        original_interpretation = self.service._interpret_observation_inputs
+        original_recall = self.service._build_pipeline_recall_inputs
 
-        def fake_observe(**kwargs):
+        def interpret(**kwargs):
+            result = original_interpretation(**kwargs)
+            interpretation_complete.set()
+            return result
+
+        def recall(**kwargs):
             barrier.wait()
-            return {
-                "observation_id": kwargs["observation"]["observation_id"],
-                "capability_id": "vision.capture",
-                "vision_source_id": kwargs["observation"]["input"]["vision_source_id"],
-                "status": "succeeded",
-                "visual_summary_text": "デスクトップが表示されている。",
-                "image_count": 0,
-            }
+            return original_recall(**kwargs)
 
         def fake_source_selection(**_kwargs):
-            nonlocal selection_calls
-            selection_calls += 1
+            self.assertTrue(interpretation_complete.is_set())
             barrier.wait()
             return {
                 "reported_states": [
@@ -80,20 +80,39 @@ class PipelineParallelismTests(unittest.TestCase):
 
         with (
             patch.object(self.service, "_require_token", return_value=self.state),
-            patch.object(self.service, "_run_wake_policy_observation", side_effect=fake_observe),
+            patch.object(self.service, "_interpret_observation_inputs", side_effect=interpret),
+            patch.object(self.service, "_build_pipeline_recall_inputs", side_effect=recall),
             patch.object(
                 LLMClient,
                 "generate_world_state_source_selection",
                 side_effect=fake_source_selection,
-            ),
+            ) as select,
         ):
             response = self.service.handle_conversation(None, _conversation_payload())
 
         self.assertEqual(response["result_kind"], "speech")
-        # 先読みした結果を状態更新が再利用し、同じサイクルで 2 回呼ばれないこと。
-        self.assertEqual(selection_calls, 1)
+        select.assert_called_once()
 
-    def test_prefetched_world_state_source_selection_failure_stays_in_world_state_boundary(self) -> None:
+    def test_interpretation_failure_skips_source_selection_and_releases_foreground(self) -> None:
+        self.state["wake_policy"]["observations"] = []
+        with (
+            patch.object(self.service, "_require_token", return_value=self.state),
+            patch.object(LLMClient, "generate_world_state_source_selection", return_value={"reported_states": []}) as select,
+        ):
+            with patch.object(
+                self.service, "_interpret_observation_inputs", side_effect=LLMError("interpretation failed"),
+            ):
+                failure = self.service.handle_conversation(None, _conversation_payload())
+            self.assertEqual(failure["result_kind"], "internal_failure")
+            select.assert_not_called()
+            self.assertFalse(self.service._cycle_coordinator.snapshot()["active"])
+
+            next_payload = {**_conversation_payload(), "message_id": "chat_message:next"}
+            response = self.service.handle_conversation(None, next_payload)
+            self.assertEqual(response["result_kind"], "speech")
+            select.assert_called_once()
+
+    def test_world_state_source_selection_failure_stays_in_world_state_boundary(self) -> None:
         with (
             patch.object(self.service, "_require_token", return_value=self.state),
             patch.object(
