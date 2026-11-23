@@ -60,21 +60,25 @@ class TapoC220Connector:
             f" vision_source_id={self.config.connector.vision_source_id}",
             level="INFO",
         )
-        while True:
-            stream = EventStreamClient(
-                base_url=self.config.server.base_url,
-                access_token=self.config.server.access_token,
-                tls_verify=self.config.server.tls_verify,
-                socket_timeout_seconds=self.config.server.request_timeout_seconds,
-            )
-            try:
-                self._log("connecting event stream", level="DEBUG")
-                stream.run(hello_payload=self.config.hello_payload(), on_event=self._handle_event)
-            except (OSError, StreamError, json.JSONDecodeError) as exc:
-                self._log(f"event stream disconnected: {self._short_error(exc)}", level="WARNING")
-            finally:
-                stream.close()
-            time.sleep(self.config.server.reconnect_delay_seconds)
+        self.capture.start()
+        try:
+            while True:
+                stream = EventStreamClient(
+                    base_url=self.config.server.base_url,
+                    access_token=self.config.server.access_token,
+                    tls_verify=self.config.server.tls_verify,
+                    socket_timeout_seconds=self.config.server.request_timeout_seconds,
+                )
+                try:
+                    self._log("connecting event stream", level="DEBUG")
+                    stream.run(hello_payload=self.config.hello_payload(), on_event=self._handle_event)
+                except (OSError, StreamError, json.JSONDecodeError) as exc:
+                    self._log(f"event stream disconnected: {self._short_error(exc)}", level="WARNING")
+                finally:
+                    stream.close()
+                time.sleep(self.config.server.reconnect_delay_seconds)
+        finally:
+            self.capture.close()
 
     def _handle_event(self, event: dict[str, Any]) -> None:
         event_type = event.get("type")
@@ -97,10 +101,10 @@ class TapoC220Connector:
         client_context = self._source_client_context(data)
         try:
             timeout = self._timeout_seconds(data)
-            image = self.capture.capture_data_uri(timeout_seconds=timeout)
+            image, captured_at = self.capture.capture_frame(timeout_seconds=timeout)
             result = {
                 "images": [image],
-                "captured_at": datetime.now().astimezone().isoformat(),
+                "captured_at": captured_at,
                 "client_context": client_context,
                 "error": None,
             }
@@ -139,6 +143,7 @@ class TapoC220Connector:
         client_context = self._source_client_context(data)
         try:
             self.ptz.move(operation=operation, amount=amount)
+            self.capture.invalidate_after_ptz()
             result = {
                 "status": "completed",
                 "operation": operation,

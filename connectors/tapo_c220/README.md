@@ -6,7 +6,7 @@ OtomeKairo server 本体へ C220 固有依存を入れない。
 ## 責務
 
 - 起動時に `/api/events/stream` へ接続し、`hello.caps` と `vision_sources` を送る
-- `vision.capture_request` を受けたときだけ RTSP から still image を 1 枚取得する
+- 常駐 RTSP リーダーで最新フレームを維持し、`vision.capture_request` を受けたときに新鮮な still image を 1 枚返す（鮮度上限の超過や PTZ 直後は新しいフレームの到着を待って返す）
 - `camera.ptz_request` を受けたときだけ ONVIF `ContinuousMove` と `Stop` を呼ぶ
 - `POST /api/capability/result` へ result を返す
 - `camera.ptz` result には `completed / failed`、`operation`、`amount`、source context だけを返す
