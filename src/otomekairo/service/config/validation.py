@@ -100,7 +100,6 @@ class ServiceConfigValidationMixin:
                 "escape_positions",
                 "touch_virtual_key_enabled",
                 "virtual_key",
-                "auto_move",
                 "show_message_window",
                 "ambient_occlusion_enabled",
                 "msaa_level",
@@ -121,7 +120,6 @@ class ServiceConfigValidationMixin:
             "topmost",
             "escape_cursor",
             "touch_virtual_key_enabled",
-            "auto_move",
             "show_message_window",
             "ambient_occlusion_enabled",
         ):

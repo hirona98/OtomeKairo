@@ -129,7 +129,6 @@ def build_default_console_client_settings(client_id: str) -> dict:
             "escape_positions": [],
             "touch_virtual_key_enabled": False,
             "virtual_key": "Win+Tab",
-            "auto_move": False,
             "show_message_window": True,
             "ambient_occlusion_enabled": False,
             "msaa_level": 4,
