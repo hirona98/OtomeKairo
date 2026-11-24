@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import sys
 import threading
 import time
@@ -413,6 +414,37 @@ class TapoCaptureResidentStreamTests(unittest.TestCase):
         app.ptz.move.assert_called_once_with(operation="move_left", amount="small")
         app.capture.invalidate_after_ptz.assert_called_once_with()
         app.http.post.assert_called_once()
+
+
+def test_resident_reader_discards_only_h264_sei_truncated_stderr(capfd) -> None:
+    stop_reads = threading.Event()
+    frame_ready = threading.Event()
+    sei_line = b"[h264 @ 0xABC] SEI type 764 size 66 truncated at 65\n"
+    decoder_error = b"[h264 @ 0xABC] error while decoding MB 0 0\n"
+
+    def read_frame():
+        if not frame_ready.is_set():
+            os.write(2, sei_line + decoder_error)
+            frame_ready.set()
+            return True, _FakeFrame(b"frame")
+        stop_reads.wait(timeout=2.0)
+        return False, None
+
+    def open_capture(_index: int) -> _FakeVideoCapture:
+        os.write(2, sei_line)
+        return _FakeVideoCapture(read_frame)
+
+    capture = RtspStillCapture(_camera_config())
+    with patch.object(RtspStillCapture, "_import_cv2", return_value=_FakeCv2(open_capture)):
+        capture.start()
+        try:
+            capture.capture_frame(timeout_seconds=1.0)
+        finally:
+            stop_reads.set()
+            capture.close()
+
+    os.write(2, b"connector stderr after capture\n")
+    assert capfd.readouterr().err == decoder_error.decode() + "connector stderr after capture\n"
 
 
 if __name__ == "__main__":

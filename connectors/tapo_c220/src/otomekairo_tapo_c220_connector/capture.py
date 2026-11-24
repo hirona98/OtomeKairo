@@ -171,6 +171,10 @@ class RtspStillCapture:
                 self._condition.notify_all()
             return
 
+        with _suppress_h264_sei_truncated_stderr():
+            self._read_rtsp(cv2)
+
+    def _read_rtsp(self, cv2: Any) -> None:
         rtsp_url = self._rtsp_url()
         while True:
             with self._condition:
