@@ -394,10 +394,9 @@ def memory_interpretation_response_format() -> dict[str, Any]:
                 },
                 "commitment_updates": {
                     "type": "array",
-                    "maxItems": 8,
                     "items": closed_object({
                         "memory_unit_id": {"type": "string"},
-                        "evidence_refs": string_array(min_items=1),
+                        "evidence_refs": string_array(),
                         "reason_summary": {"type": "string"},
                         "commitment_state": string_enum({"open", "waiting_confirmation", "on_hold", "done", "cancelled"}),
                         "summary_text": {"type": "string"},
@@ -411,33 +410,30 @@ def memory_interpretation_response_format() -> dict[str, Any]:
                 "interest_updates": closed_object({
                     "create": {
                         "type": "array",
-                        "maxItems": 3,
                         "items": closed_object({
-                            "evidence_refs": string_array(min_items=1),
+                            "evidence_refs": string_array(),
                             "reason_summary": {"type": "string"},
                             "focus_scope_type": string_enum(SCOPE_TYPE_VALUES),
                             "focus_scope_key": {"type": "string"},
                             "summary_text": {"type": "string"},
-                            "salience": {"type": "number", "minimum": 0, "maximum": 1},
+                            "salience": {"type": "number"},
                         }),
                     },
                     "update": {
                         "type": "array",
-                        "maxItems": 3,
                         "items": closed_object({
                             "drive_id": {"type": "string"},
-                            "evidence_refs": string_array(min_items=1),
+                            "evidence_refs": string_array(),
                             "reason_summary": {"type": "string"},
                             "summary_text": {"type": "string"},
-                            "salience": {"type": "number", "minimum": 0, "maximum": 1},
+                            "salience": {"type": "number"},
                         }),
                     },
                     "end": {
                         "type": "array",
-                        "maxItems": 3,
                         "items": closed_object({
                             "drive_id": {"type": "string"},
-                            "evidence_refs": string_array(min_items=1),
+                            "evidence_refs": string_array(),
                             "reason_summary": {"type": "string"},
                         }),
                     },
