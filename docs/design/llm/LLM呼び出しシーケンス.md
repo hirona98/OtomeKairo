@@ -136,15 +136,15 @@ sequenceDiagram
     end
 
     Note over C,D: 5. 同期の記憶統合（consolidate_turn）
-    C->>L: 保存する経験・記憶・感情・志向・訂正を解釈<br>（memory_interpretation）
-    L-->>C: エピソード・採用する記憶候補・感情・志向の更新・訂正選定
-    Note over C,D: コードで出力形式・参照・数値範囲を検証<br>訂正後の状態を基に通常更新を組み立てる
+    C->>L: 保存する経験・記憶・約束遷移・感情・関心・訂正を解釈<br>（memory_interpretation）
+    L-->>C: エピソード・記憶候補・約束状態遷移・感情・関心更新・訂正選定
+    Note over C,D: コードで出力形式・参照・数値範囲を検証<br>訂正と約束状態遷移の後に通常更新を組み立てる
     loop 構造条件を通った意味比較の入力バッチごと
         C->>E: 候補群と未キャッシュの比較対象を一括で埋め込み
         E-->>C: 比較用ベクトル
     end
-    C->>D: エピソード・訂正と通常の記憶更新・revision<br>・記憶間リンク・感情・mood・志向を保存
-    D-->>C: 保存完了（episodes・memory_units・revisions<br>・memory_links・episode_affects・mood_state・drive_states）
+    C->>D: エピソード・訂正・約束遷移・通常の記憶更新・revision<br>・記憶間リンク・感情・mood・関心を保存
+    D-->>C: 保存完了（episodes・memory_units・revisions<br>・memory_links・episode_affects・mood_state・interest_states）
     opt 人物・対象の登録を更新する
         C->>D: 記憶からの人物・対象の登録を保存（entity_registry など）
         D-->>C: 保存完了
@@ -157,7 +157,7 @@ sequenceDiagram
     Note over C,D: サイクル結果を返却（発話する場合は生成済みの本文を返す）
 ```
 
-`input_interpretation` は、観測説明・意味上の変化・想起方針・回答根拠契約を 1 回で返す。同期の記憶統合も `memory_interpretation` の **1 回の生成 API** で、記憶の採否、エピソード、感情、志向の更新、訂正対象を決める。出力の形式・参照・数値範囲はコードで検証する。
+`input_interpretation` は、観測説明・意味上の変化・想起方針・回答根拠契約を 1 回で返す。同期の記憶統合も `memory_interpretation` の **1 回の生成 API** で、記憶の採否、約束の状態遷移、エピソード、感情、関心の更新、訂正対象を決める。出力の形式・参照・数値範囲はコードで検証する。
 保存前の意味比較に使う Embedding と、保存後に検索索引へ反映する Embedding［図 5］は別の呼び出しである。
 意味比較の対象条件は [記憶更新の比較キー](../memory/記憶更新と再整理.md#比較キー)、検索入力の一括化は [意味検索用索引](../memory/想起と判断.md#意味検索用索引)、バッチ実行単位は [LLM補助契約共通](LLM補助契約共通.md#embedding-のバッチ実行) を参照する。
 思考前観測と人物報告は、統合入力解釈後の同じ状態更新段階へ集める。画像取得ごと、想起後に同じ状態生成を繰り返さない。
@@ -448,8 +448,6 @@ sequenceDiagram
             C->>D: ベクトル索引を保存（vector_index_entries）
             D-->>C: 保存完了
         end
-        C->>D: 約束の履行・再開に関わる状態を更新（drive_states）
-        D-->>C: 保存完了
         C->>D: 内省の実行結果を保存（reflection_runs）
         D-->>C: 保存完了
     end

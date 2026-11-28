@@ -4,7 +4,7 @@ from copy import deepcopy
 from typing import Any
 
 from otomekairo.capabilities import capability_manifests
-from otomekairo.memory.drive_state import COMMITMENT_DRIVE_KINDS, DRIVE_MAX_ACTIVE, drive_persona_key
+from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, drive_persona_key, list_current_drive_states
 from otomekairo.memory.utils import localize_timestamp_fields
 from otomekairo.service.input.source_owner import visual_source_owner
 
@@ -592,20 +592,14 @@ class ServiceConfigInspectionMixin:
     ) -> list[dict[str, Any]]:
         memory_set_id = state["selected_memory_set_id"]
         query_time = current_time or self._now_iso()
-        if not include_interests:
-            return self.store.list_drive_states(
-                memory_set_id=memory_set_id,
-                current_time=query_time,
-                limit=limit,
-                kinds=COMMITMENT_DRIVE_KINDS,
-            )
-        drives = self.store.list_drive_states(
+        return list_current_drive_states(
+            store=self.store,
             memory_set_id=memory_set_id,
             current_time=query_time,
+            persona_key=drive_persona_key(state) if include_interests else None,
+            include_interests=include_interests,
             limit=limit,
-            persona_key=drive_persona_key(state),
         )
-        return [{key: value for key, value in drive.items() if key != "persona_key"} for drive in drives]
 
     def _summarize_drive_states(self, drive_states: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
         summaries: list[dict[str, Any]] = []

@@ -392,24 +392,56 @@ def memory_interpretation_response_format() -> dict[str, Any]:
                         }
                     ),
                 },
+                "commitment_updates": {
+                    "type": "array",
+                    "maxItems": 8,
+                    "items": closed_object({
+                        "memory_unit_id": {"type": "string"},
+                        "evidence_refs": string_array(min_items=1),
+                        "reason_summary": {"type": "string"},
+                        "commitment_state": string_enum({"open", "waiting_confirmation", "on_hold", "done", "cancelled"}),
+                        "summary_text": {"type": "string"},
+                    }),
+                },
                 "episode_affects": {
                     "type": "array",
                     "maxItems": 4,
                     "items": _episode_affect_schema(),
                 },
-                "drive_updates": {
-                    "type": "array",
-                    "maxItems": 6,
-                    "items": closed_object({
-                        "operation": string_enum({"create", "update", "end"}),
-                        "drive_id": nullable({"type": "string"}),
-                        "focus_scope_type": nullable({"type": "string"}),
-                        "focus_scope_key": nullable({"type": "string"}),
-                        "summary_text": nullable({"type": "string"}),
-                        "salience": nullable({"type": "number", "minimum": 0, "maximum": 1}),
-                        "evidence_refs": string_array(min_items=1),
-                    }),
-                },
+                "interest_updates": closed_object({
+                    "create": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": closed_object({
+                            "evidence_refs": string_array(min_items=1),
+                            "reason_summary": {"type": "string"},
+                            "focus_scope_type": string_enum(SCOPE_TYPE_VALUES),
+                            "focus_scope_key": {"type": "string"},
+                            "summary_text": {"type": "string"},
+                            "salience": {"type": "number", "minimum": 0, "maximum": 1},
+                        }),
+                    },
+                    "update": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": closed_object({
+                            "drive_id": {"type": "string"},
+                            "evidence_refs": string_array(min_items=1),
+                            "reason_summary": {"type": "string"},
+                            "summary_text": {"type": "string"},
+                            "salience": {"type": "number", "minimum": 0, "maximum": 1},
+                        }),
+                    },
+                    "end": {
+                        "type": "array",
+                        "maxItems": 3,
+                        "items": closed_object({
+                            "drive_id": {"type": "string"},
+                            "evidence_refs": string_array(min_items=1),
+                            "reason_summary": {"type": "string"},
+                        }),
+                    },
+                }),
                 "correction_status": string_enum(MEMORY_CORRECTION_STATUS_VALUES),
                 "selected_targets": {
                     "type": "array",

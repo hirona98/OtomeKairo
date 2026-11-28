@@ -1121,9 +1121,9 @@ class LLMClient:
 
         def validate_interpretation(payload):
             validate_memory_interpretation_contract(payload)
-            # 志向の契約違反はターン記憶の再生成を起動せず、保存前に項目単位で扱う。
+            # 約束遷移と関心の契約違反はターン記憶の再生成を起動せず、保存前に項目単位で扱う。
             validate_known_person_references(
-                {key: value for key, value in payload.items() if key != "drive_updates"},
+                {key: value for key, value in payload.items() if key not in {"interest_updates", "commitment_updates"}},
                 person_refs=known_person_refs_from_context(memory_context),
             )
             for candidate in payload["candidate_memory_units"]:

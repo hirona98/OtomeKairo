@@ -586,7 +586,7 @@ class ServiceConfigResourcesMixin:
         state = self._require_token(token)
         previous_wake_policy = deepcopy(state["wake_policy"])
         should_clear_runtime_layers = False
-        should_clear_drive_states = False
+        should_clear_interest_states = False
         supported_fields = {
             "selected_persona_id",
             "selected_memory_set_id",
@@ -612,7 +612,7 @@ class ServiceConfigResourcesMixin:
                 raise ServiceError(404, "persona_not_found", "The requested persona_id does not exist.")
             persona_changed = persona_id != state["selected_persona_id"]
             should_clear_runtime_layers = should_clear_runtime_layers or persona_changed
-            should_clear_drive_states = should_clear_drive_states or persona_changed
+            should_clear_interest_states = should_clear_interest_states or persona_changed
             state["selected_persona_id"] = persona_id
 
         # 選択済み記憶集合
@@ -696,7 +696,7 @@ class ServiceConfigResourcesMixin:
         if should_clear_runtime_layers:
             self._clear_runtime_state_layers(
                 memory_set_ids=list(state["memory_sets"].keys()),
-                clear_drive_states=should_clear_drive_states,
+                clear_interest_states=should_clear_interest_states,
             )
         if "wake_policy" in payload:
             self._sync_wake_policy_runtime_state(
@@ -785,7 +785,7 @@ class ServiceConfigResourcesMixin:
         if memory_set_id == state["selected_memory_set_id"]:
             self._clear_runtime_state_layers(
                 memory_set_ids=[memory_set_id],
-                clear_drive_states=False,
+                clear_interest_states=False,
             )
 
         # 応答
@@ -1296,7 +1296,7 @@ class ServiceConfigResourcesMixin:
                 self.store.reset_memory_set_vector_index(memory_set_id)
         self._clear_runtime_state_layers(
             memory_set_ids=list(memory_sets.keys()),
-            clear_drive_states=True,
+            clear_interest_states=True,
         )
         self._sync_wake_policy_runtime_state(
             previous_wake_policy=previous_wake_policy,
@@ -1415,14 +1415,14 @@ class ServiceConfigResourcesMixin:
         self,
         *,
         memory_set_ids: list[str],
-        clear_drive_states: bool,
+        clear_interest_states: bool,
     ) -> None:
         self._clear_pending_intent_candidates()
         for memory_set_id in memory_set_ids:
             self.store.clear_world_states(memory_set_id=memory_set_id)
             self.store.clear_ongoing_action(memory_set_id=memory_set_id)
-            if clear_drive_states:
-                self.store.clear_drive_states(memory_set_id=memory_set_id)
+        if clear_interest_states and memory_set_ids:
+            self.store.clear_interest_states(memory_set_ids=memory_set_ids)
 
     def _catalog_entries(self, entries: dict[str, dict[str, Any]], id_key: str) -> list[dict[str, Any]]:
         return [
@@ -1487,7 +1487,7 @@ class ServiceConfigResourcesMixin:
         if entry_id == state[selected_id_key]:
             self._clear_pending_intent_candidates()
             if selected_persona_prompt_changed:
-                self.store.clear_interest_drive_states(memory_set_ids=list(state["memory_sets"]))
+                self.store.clear_interest_states(memory_set_ids=list(state["memory_sets"]))
             # 選択中人格の音声起動ワード更新を音声 runtime へ反映する。
             if entries_key == "personas":
                 self._reload_audio_runtime_settings()

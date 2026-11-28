@@ -136,7 +136,7 @@ class ServiceInputLoggingMixin:
             relation_sync = memory_trace.get("relation_index_sync") or {}
             correction = memory_trace.get("correction_reconciliation") or {}
             reflective = memory_trace.get("reflective_consolidation") or {}
-            drive_update = memory_trace.get("drive_state_update") or {}
+            commitment_update = memory_trace.get("commitment_state_update") or {}
             turn_drive_update = memory_trace.get("turn_drive_state_update") or {}
             message = (
                 f"{self._short_cycle_id(cycle_id)} status={status} "
@@ -148,9 +148,10 @@ class ServiceInputLoggingMixin:
             message += f" relation={relation_sync.get('result_status', 'unknown')}"
             message += f" correction={correction.get('result_status', 'unknown')}"
             message += f" reflection={reflective.get('result_status', 'unknown')}"
-            message += f" drive={drive_update.get('result_status', 'unknown')}"
+            if commitment_update:
+                message += f" commitment={commitment_update.get('result_status', 'unknown')}"
             if turn_drive_update:
-                message += f" interest={turn_drive_update['result_status']}"
+                message += f" interest={turn_drive_update.get('result_status', 'unknown')}"
             level = "INFO"
 
         # 送出
@@ -159,6 +160,21 @@ class ServiceInputLoggingMixin:
             component="Memory",
             message=message,
         )
+        if status == "succeeded":
+            for label, trace_block in (
+                ("commitment_updates", memory_trace.get("commitment_state_update")),
+                ("interest_updates", memory_trace.get("turn_drive_state_update")),
+            ):
+                rejected = trace_block.get("rejected") if isinstance(trace_block, dict) else None
+                if isinstance(rejected, list) and rejected:
+                    self._emit_live_log(
+                        level="WARNING",
+                        component="Memory",
+                        message=(
+                            f"{self._short_cycle_id(cycle_id)} {label} rejected "
+                            f"count={len(rejected)} details={self._clamp(str(rejected), limit=320)}"
+                        ),
+                    )
 
     def _emit_live_log(self, *, level: str, component: str, message: str) -> None:
         # 会話ウインドウ側で処理位置を追うための短い段階ログ。

@@ -1636,7 +1636,7 @@ class LongSmokeRunner:
                 "visual_observation_records",
                 "ongoing_actions",
                 "autonomous_runs",
-                "drive_states",
+                "interest_states",
                 "memory_postprocess_jobs",
                 "entity_aliases",
                 "entity_registry",
@@ -1663,49 +1663,82 @@ class LongSmokeRunner:
         focus_scope_key: str,
         salience: float = 0.9,
     ) -> None:
-        updated_at, expires_at = self._initiative_probe_timestamp_pair()
+        updated_at, _ = self._initiative_probe_timestamp_pair()
         memory_set_id = self._require_selected_memory_set_id()
+        unit_id = f"memory_unit:{drive_id.removeprefix('drive:')}"
+        commitment_state = "on_hold" if drive_kind == "resume_when_ready" else "open"
         record = {
-            "drive_id": drive_id,
+            "memory_unit_id": unit_id,
             "memory_set_id": memory_set_id,
-            "drive_kind": drive_kind,
+            "memory_type": "commitment",
+            "scope_type": "topic",
+            "scope_key": focus_scope_key,
+            "subject_ref": f"topic:{focus_scope_key}",
+            "predicate": "follow_through_probe",
+            "object_ref_or_value": None,
             "summary_text": summary_text,
+            "status": "confirmed",
+            "commitment_state": commitment_state,
+            "confidence": 0.95,
             "salience": salience,
-            "related_scope_refs": [{"scope_type": "topic", "scope_key": focus_scope_key}],
-            "supporting_memory_unit_ids": [],
-            "supporting_memory_types": ["probe_seed"],
-            "scope_support_kinds": ["probe_seed"],
-            "focus_scope_type": "topic",
-            "focus_scope_key": focus_scope_key,
-            "support_count": 4,
-            "support_strength": 0.95,
-            "scope_alignment": 0.95,
-            "freshness_hint": "fresh",
-            "signal_strength": 0.95,
-            "stability_hint": "stable",
-            "source_updated_at": updated_at,
-            "updated_at": updated_at,
-            "expires_at": expires_at,
+            "formed_at": updated_at,
+            "last_confirmed_at": updated_at,
+            "valid_from": None,
+            "valid_to": None,
+            "evidence_event_ids": [],
+            "evidence_cycle_ids": [],
+            "qualifiers": {
+                "commitment_actor": "self",
+                "source": "self_commitment",
+            },
         }
         conn = sqlite3.connect(self.data_dir / "memory.db")
         try:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO drive_states (
-                    drive_id,
+                INSERT OR REPLACE INTO memory_units (
+                    memory_unit_id,
                     memory_set_id,
+                    memory_type,
+                    scope_type,
+                    scope_key,
+                    subject_ref,
+                    predicate,
+                    object_ref_or_value,
+                    summary_text,
+                    status,
+                    commitment_state,
+                    confidence,
                     salience,
-                    updated_at,
-                    expires_at,
+                    formed_at,
+                    last_confirmed_at,
+                    valid_from,
+                    valid_to,
+                    evidence_event_ids_json,
+                    qualifiers_json,
                     payload_json
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    record["drive_id"],
+                    record["memory_unit_id"],
                     record["memory_set_id"],
+                    record["memory_type"],
+                    record["scope_type"],
+                    record["scope_key"],
+                    record["subject_ref"],
+                    record["predicate"],
+                    record["object_ref_or_value"],
+                    record["summary_text"],
+                    record["status"],
+                    record["commitment_state"],
+                    record["confidence"],
                     record["salience"],
-                    record["updated_at"],
-                    record["expires_at"],
+                    record["formed_at"],
+                    record["last_confirmed_at"],
+                    record["valid_from"],
+                    record["valid_to"],
+                    json.dumps(record["evidence_event_ids"], ensure_ascii=False),
+                    json.dumps(record["qualifiers"], ensure_ascii=False, sort_keys=True),
                     json.dumps(record, ensure_ascii=False, sort_keys=True),
                 ),
             )
@@ -2891,16 +2924,30 @@ class LongSmokeRunner:
                     (self.selected_memory_set_id,),
                 ).fetchone()["count"]
             )
-            drive_state_count = int(
+            interest_state_count = int(
                 conn.execute(
                     """
                     SELECT COUNT(*) AS count
-                    FROM drive_states
+                    FROM interest_states
                     WHERE memory_set_id = ?
                     """,
                     (self.selected_memory_set_id,),
                 ).fetchone()["count"]
             )
+            active_commitment_drive_count = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*) AS count
+                    FROM memory_units
+                    WHERE memory_set_id = ?
+                      AND memory_type = 'commitment'
+                      AND status IN ('inferred', 'confirmed')
+                      AND commitment_state IN ('open', 'waiting_confirmation', 'on_hold')
+                    """,
+                    (self.selected_memory_set_id,),
+                ).fetchone()["count"]
+            )
+            drive_state_count = interest_state_count + active_commitment_drive_count
             latest_reflection_row = conn.execute(
                 """
                 SELECT payload_json

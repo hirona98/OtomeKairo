@@ -1134,7 +1134,7 @@ def validate_memory_interpretation_contract(
         payload,
         required_keys,
         "MemoryInterpretation",
-        optional_keys={"correction_status", "selected_targets", "drive_updates"},
+        optional_keys={"correction_status", "selected_targets", "commitment_updates", "interest_updates"},
     )
 
     # episode検証
@@ -1235,6 +1235,11 @@ def validate_memory_interpretation_contract(
                 raise LLMError(
                     "MemoryInterpretation candidate_memory_unit.qualifiers_hint.commitment_actor は "
                     "memory_type=commitment のとき self / mutual / other のいずれかが必要です。"
+                )
+            if candidate["qualifiers_hint"].get("commitment_state") in {"done", "cancelled"}:
+                raise LLMError(
+                    "MemoryInterpretation candidate_memory_unit: 既存約束の完了・取消は "
+                    "commitment_updates に memory_unit_id を指定して更新してください。"
                 )
         elif "commitment_actor" in candidate["qualifiers_hint"]:
             raise LLMError(

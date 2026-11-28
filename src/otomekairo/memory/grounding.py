@@ -37,6 +37,11 @@ def memory_evidence_sources(
         return source
 
     events = context.get("events", [])
+    current_event_ids = {
+        event["event_id"]
+        for event in events
+        if isinstance(event, dict) and isinstance(event.get("event_id"), str) and event["event_id"]
+    }
     for event in events:
         add(event["event_id"], "event", **{key: event[key] for key in (
             "event_id", "cycle_id", "kind", "role", "speaker_ref", "created_at", "text_summary",
@@ -92,7 +97,28 @@ def memory_evidence_sources(
         if len(available_cycles) >= 2 and source.get("cycle_id") and source.get("kind") not in {"decision", "event_evidence_precise_check"}:
             allowed.add("independent_events")
         source["support_kinds"] = sorted(allowed)
+        source["state_update_kinds"] = _state_update_kinds_for_source(source, current_event_ids=current_event_ids)
     return list(by_ref.values())
+
+
+def _state_update_kinds_for_source(source: dict[str, Any], *, current_event_ids: set[str]) -> list[str]:
+    usage = source.get("usage_roles", [])
+    is_current = (
+        source.get("event_id") in current_event_ids
+        or "observation" in usage
+        or "autonomous_run" in usage
+    )
+    if not is_current:
+        return []
+    if (
+        source.get("role") in {"person", "observation", "capability"}
+        or source.get("kind") in {"capability_result", "autonomous_run_terminal"}
+        or "observation_result" in usage
+    ):
+        return ["commitment_update", "interest_create", "interest_end", "interest_update"]
+    if source.get("kind") == "speech" or "autonomous_run" in usage:
+        return ["commitment_update", "interest_end"]
+    return []
 
 
 def validate_memory_grounding(candidate: dict[str, Any], sources: list[dict[str, Any]] | None = None) -> None:
@@ -173,7 +199,8 @@ def grounded_candidate(candidate: dict[str, Any], sources: list[dict[str, Any]])
     result["qualifiers_hint"]["source"] = SOURCE_BY_SUPPORT[grounding["support_kind"]]
     result["qualifiers_hint"]["grounding"] = deepcopy(grounding)
     result["qualifiers_hint"]["evidence_sources"] = [
-        {key: value for key, value in by_ref[ref].items() if key not in {"payload", "text", "text_summary", "support_kinds"}}
+        {key: value for key, value in by_ref[ref].items()
+         if key not in {"payload", "text", "text_summary", "support_kinds", "state_update_kinds"}}
         for ref in grounding["evidence_refs"]
     ]
     return result

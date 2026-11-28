@@ -89,7 +89,6 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
-                "drive_state_update": self._drive_state_update_trace("queued"),
                 "affect_state_update": self._affect_state_update_trace("queued"),
                 "memory_link_update": self._memory_link_update_trace("queued"),
                 "failure_reason": None,
@@ -213,7 +212,6 @@ class ServiceMemoryMixin:
                         "dirty_reasons": [],
                         "llm_call_count": 0,
                     },
-                    "drive_state_update": self._drive_state_update_trace("not_started"),
                     "affect_state_update": self._affect_state_update_trace("not_started"),
                     "memory_link_update": self._memory_link_update_trace("not_started"),
                     "failure_reason": None,
@@ -267,10 +265,6 @@ class ServiceMemoryMixin:
         if correction_reconciliation is not None:
             memory_trace["correction_reconciliation"] = correction_reconciliation
         memory_trace["reflective_consolidation"] = reflective_consolidation
-        memory_trace["drive_state_update"] = reflective_consolidation.get(
-            "drive_state_update",
-            self._drive_state_update_trace("not_started"),
-        )
         self.store.replace_cycle_trace(
             cycle_trace={
                 **cycle_trace,
@@ -410,7 +404,6 @@ class ServiceMemoryMixin:
                         "dirty_reasons": [],
                         "llm_call_count": 0,
                     },
-                    "drive_state_update": self._drive_state_update_trace("not_started"),
                     "affect_state_update": self._affect_state_update_trace("not_started"),
                     "memory_link_update": self._memory_link_update_trace("not_started"),
                     "failure_reason": None,
@@ -530,12 +523,10 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
-                "drive_state_update": self._drive_state_update_trace("not_started"),
                 "affect_state_update": self._affect_state_update_trace("not_started"),
                 "memory_link_update": self._memory_link_update_trace("not_started"),
                 "failure_reason": None,
             },
-            "drive_state_update": self._drive_state_update_trace("not_started"),
         }
 
     def _skipped_memory_trace(self, reason: str) -> dict[str, Any]:
@@ -576,12 +567,10 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
-                "drive_state_update": self._drive_state_update_trace("skipped"),
                 "affect_state_update": self._affect_state_update_trace("skipped"),
                 "memory_link_update": self._memory_link_update_trace("skipped"),
                 "failure_reason": None,
             },
-            "drive_state_update": self._drive_state_update_trace("skipped"),
         }
 
     def _append_vector_index_failure_events(
@@ -749,21 +738,10 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
-                "drive_state_update": self._drive_state_update_trace("not_started"),
                 "affect_state_update": self._affect_state_update_trace("not_started"),
                 "memory_link_update": self._memory_link_update_trace("not_started"),
                 "failure_reason": None,
             },
-            "drive_state_update": self._drive_state_update_trace("not_started"),
-        }
-
-    def _drive_state_update_trace(self, result_status: str) -> dict[str, Any]:
-        return {
-            "result_status": result_status,
-            "active_drive_ids": [],
-            "removed_drive_ids": [],
-            "drive_summaries": [],
-            "scope_supports": [],
         }
 
     def _affect_state_update_trace(self, result_status: str) -> dict[str, Any]:

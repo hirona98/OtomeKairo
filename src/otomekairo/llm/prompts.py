@@ -938,7 +938,7 @@ def build_memory_interpretation_repair_prompt(validation_error: str) -> str:
         "前回の出力は memory_interpretation 契約を満たしていませんでした。\n"
         f"validator_error: {validation_error}\n"
         "元の一次資料を再確認し、主張の支持と保存先を見直して JSON オブジェクト 1 個を返してください。支持できる主張に絞り、今回の経験に留まる内容は episode に記録してください。\n"
-        "トップレベルキーは episode, candidate_memory_units, episode_affects, drive_updates, correction_status, selected_targets です。\n"
+        "トップレベルキーは episode, candidate_memory_units, commitment_updates, episode_affects, interest_updates, correction_status, selected_targets です。\n"
         "target_candidates が無いときは correction_status=no_correction、selected_targets=[] にしてください。\n"
         "episode には episode_type, episode_series_id, primary_scope_type, primary_scope_key, summary_text, outcome_text, open_loops, salience だけを入れてください。\n"
         "candidate_memory_units の各要素には memory_type, scope, subject_hint, predicate_hint, object_hint, qualifiers_hint, summary_text, evidence_text, grounding, confidence_hint だけを入れてください。\n"
@@ -947,12 +947,14 @@ def build_memory_interpretation_repair_prompt(validation_error: str) -> str:
         + "\n"
         + _memory_object_hint_instruction()
         + "\n"
+        + _commitment_updates_instruction()
+        + "\n"
         "episode_affects の各要素には target_scope_type, target_scope_key, affect_label, vad, intensity, confidence, summary_text だけを入れてください。\n"
         "episode_affects.vad は v, a, d の 3 キーを持つ object です。\n"
         "episode_affects[].intensity と episode_affects[].confidence は 0.0 以上 1.0 以下の JSON number です。文字列、引用符付き数値、low/medium/high、百分率は禁止です。\n"
         "同じ target_scope_type, target_scope_key, affect_label の組み合わせを重複して返してはいけません。\n"
         "episode_affects は最大 4 件までです。\n"
-        + _drive_updates_instruction()
+        + _interest_updates_instruction()
         + "\n"
         "candidate_memory_units[].scope は self, entity, topic, relationship, world の 5 個の文字列だけを使ってください。\n"
         "candidate_memory_units[].scope に topic:<key>, entity:<key>, relationship:<key>, ai, agent, meta_communication, relation:default を使ってはいけません。\n"
@@ -2035,7 +2037,7 @@ def _memory_grounding_instruction() -> str:
         "人格設定は経験を解釈する自己の基底です。今回獲得した記憶候補は evidence_sources の経験から得た新しい理解にし、人格本文に既にある方針や関係の定義とは区別します。\n"
         "grounding は evidence_refs, support_kind, retention, retention_reason の4キーを持ちます。"
         "evidence_refs は memory_context.evidence_sources に提示された資料の ref をそのまま選ぶ非空配列です。ref は保存と共通の短い正本IDです。input・speech などの用途は usage_roles に示します。同じ出来事は一件の資料として扱います。\n"
-        "資料ごとの support_kinds は、その出所に対応する支持の種類です。参照資料の support_kinds から、今回の主張を支持する種類を選びます。自己の speech は本人の申告ではなく、自己の表現または引き受けた約束として読みます。\n"
+        "資料ごとの support_kinds は記憶候補に使える支持の種類、state_update_kinds は約束遷移・関心更新に使える当回の一次資料種別（commitment_update / interest_create / interest_update / interest_end）を示します。自己の speech は本人の申告ではなく、自己の表現・引き受けた約束・履行や解消の事実として読みます。\n"
         "support_kind は person_statement / person_confirmation / person_correction / verified_result / independent_events / self_commitment / inference / unsupported です。"
         "person_* は主語本人の発言内容が主張を明示的に支持するときに使います。質問・例示・仮定・提案と本人の事実報告を、元の発話全体から読み分けます。"
         "自己の返答で示した例や見方は自己の表現として読み、本人の好みや性質は本人の報告から判断します。"
@@ -2053,33 +2055,48 @@ def _memory_grounding_instruction() -> str:
     )
 
 
-def _drive_updates_instruction() -> str:
+def _commitment_updates_instruction() -> str:
     return (
-        "drive_updates は一次経験を受けて今しばらく自己が何を気にかけたいかの形成・更新・終了です。"
-        "当回の本人発話・観測・実行結果から、何を、なぜ今、次の判断にも持ち越すのかを読みます。"
-        "普段の人柄や相手との距離感、その場の返答や感情は、その回の経験として episode に残します。"
-        "志向に変化がない場合は [] にします。\n"
-        "各項目は operation, drive_id, focus_scope_type, focus_scope_key, summary_text, salience, evidence_refs を持ちます。"
-        "create は drive_id を null にして正規化済みの対象を指定します。"
-        "update と end は memory_context.active_drives の同じ志向の drive_id を使い、scope の2項目を null にします。"
-        "同じIDは一回だけ指定し、同じ志向は既存IDを使います。create は最大3件です。"
-        "create と update の summary_text は対象と向きを示す短い一文、salience は0〜1の数値です。"
-        "update は新しい一次資料で同じ志向が前進・持続すると判断したとき、end は終結・解消・訂正が当回の資料で示されたときに選びます。"
-        "end の summary_text と salience は null です。"
-        "evidence_refs は当回の一次資料を含む重複のない memory_context.evidence_sources の参照です。"
+        "commitment_updates は memory_context.active_commitments に提示された既存約束の履行状態遷移です。"
+        "当回の一次資料（state_update_kinds に commitment_update を含む資料。自己の speech による伝言・回答・履行完了、本人の確認・取消、観測・実行結果を含む）で"
+        "履行状態が実際に変化した約束だけを更新し、変化がなければ [] とします。\n"
+        "各項目は memory_unit_id, evidence_refs, reason_summary, commitment_state, summary_text を持ちます。"
+        "memory_unit_id は active_commitments のIDを一回だけ指定し、現在と異なる commitment_state（open / waiting_confirmation / on_hold / done / cancelled）へ遷移させます。"
+        "まず evidence_refs と reason_summary で当回のどの事実が状態遷移を裏づけるかを示し、遷移後の状態を表す一行の summary_text を書きます。"
+        "既存約束の完了・取消・保留・再開は commitment_updates にまとめ、candidate_memory_units には新たに生まれた約束だけを置きます。"
+    )
+
+
+def _interest_updates_instruction() -> str:
+    return (
+        "interest_updates は約束以外の、当回の一次経験から今しばらく自己が気にかけたい固有の関心・気掛かりの操作です。"
+        "履行・再開を管理する約束は commitment（candidate_memory_units / commitment_updates）で扱い、普段の人柄や待機姿勢、その場の返答は episode に残します。\n"
+        "interest_updates は create, update, end の3配列を持つ object です。"
+        "memory_context.active_drives の既存関心は、すべて空（{\"create\": [], \"update\": [], \"end\": []}）を返しても期限まで自動的に維持されます。"
+        "話題に関係のない会話や変化のない定期思考など、関心そのものに変化がない回は空のままにします。\n"
+        "create は当回の外界の一次資料（state_update_kinds に interest_create を含む本人発話・観測・実行結果）から新しい固有の関心が立ったときに使います（最大3件）。"
+        "項目は evidence_refs, reason_summary, focus_scope_type, focus_scope_key, summary_text, salience です。\n"
+        "update は memory_context.active_drives の同じ対象について、当回の外界の一次資料（state_update_kinds に interest_update を含む資料）に新しい展開・状況変化が現れ、"
+        "本文や重要度を書き換える必要があるときに使います。項目は drive_id, evidence_refs, reason_summary, summary_text, salience です。\n"
+        "end は memory_context.active_drives の関心が、当回の一次資料（state_update_kinds に interest_end を含む本人発話・観測・実行結果・自己の speech による履行や解決）で"
+        "解消・達成・訂正・区切りを迎えたときに使います。項目は drive_id, evidence_refs, reason_summary です。\n"
+        "update と end を通じて同じ drive_id は一回だけ指定します。active_drives が空のときは update と end を空にします。"
     )
 
 
 def _build_memory_interpretation_system_prompt() -> str:
     return (
-        "内部処理 role `memory_interpretation` として、今回の経験を episode、継続理解の候補、瞬間的な感情、訂正選定へまとめます。\n"
+        "内部処理 role `memory_interpretation` として、今回の経験を episode、継続理解の候補、既存約束の状態遷移、瞬間的な感情、関心の更新、訂正選定へまとめます。\n"
         "入力の persona_context は解釈する自己の基底です。input_text / speech_text / decision / memory_context / target_candidates は出所を保って読む資料です。\n"
-        "出力は schema に従う JSON object 1個です。episode, candidate_memory_units, episode_affects, drive_updates, correction_status, selected_targets を返します。\n"
+        "出力は schema に従う JSON object 1個です。episode, candidate_memory_units, commitment_updates, episode_affects, interest_updates, correction_status, selected_targets を返します。\n"
         + _memory_grounding_instruction()
         + "\n"
-        + _drive_updates_instruction()
+        + _commitment_updates_instruction()
         + "\n"
-        "episode は誰が何を述べた・行った経験かを原資料の時点と確かさに沿って記述します。本人の質問と自己の例示、予定と完了を区別し、その場限りの作業、感情、関心、接し方も episode に残します。\n"
+        + _interest_updates_instruction()
+        + "\n"
+        "episode は誰が何を述べた・行った経験かを原資料の時点と確かさに沿って記述します。本人の質問と自己の例示、予定と完了を区別し、その場限りの作業、感情、関心、接し方も episode に残します。"
+        "episode.open_loops には、このターンで新たに生じた、またはこのターンで直接扱った未解決事項だけを残し、過去から想起されただけの無関係な長期計画やこのターンで完了した約束は含めません。\n"
         "候補メモは、資料が支持する継続的な好み・役割・習慣・生活状況・将来の予定や計画（fact 等）、または履行状態を追跡する約束・合意・未完了タスク（commitment）を表します。その場の出来事の重要さと、主張そのものの継続性を分けます。候補がない回は空配列で構いません。\n"
         "人物が語った将来の計画・見通し・方針（将来〇〇する予定・つもり等）は、継続理解なら fact、単発の予定なら episode に置きます。commitment は履行・確認・再開・完了の状態管理が必要な具体的な約束・合意に使い、qualifiers_hint.commitment_actor で履行主体を self（自己が履行）、mutual（双方で合意した続きや確認）、other（相手が履行し自己が待つ約束）のいずれかとして明示します。\n"
         "人物に関する理解は元発話の speaker_ref と主語を照合します。構造化された person_ref をそのまま使い、人物参照のない第三者は今回の報告として episode に置きます。人物の習慣や内的注意状態は本人の申告を根拠にし、自己の例示や画面の表示内容はその出所の出来事として残します。\n"

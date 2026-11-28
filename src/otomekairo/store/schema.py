@@ -187,17 +187,19 @@ class StoreSchemaMixin:
             CREATE INDEX IF NOT EXISTS idx_cycle_traces_memory_set
             ON cycle_traces(selected_memory_set_id);
 
-            CREATE TABLE IF NOT EXISTS drive_states (
+            CREATE TABLE IF NOT EXISTS interest_states (
                 drive_id TEXT PRIMARY KEY,
                 memory_set_id TEXT NOT NULL,
+                persona_key TEXT NOT NULL,
                 salience REAL NOT NULL,
+                source_updated_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 payload_json TEXT NOT NULL
             );
 
-            CREATE INDEX IF NOT EXISTS idx_drive_states_memory_set_expires_at
-            ON drive_states(memory_set_id, expires_at, salience, updated_at);
+            CREATE INDEX IF NOT EXISTS idx_interest_states_memory_set_persona_expires
+            ON interest_states(memory_set_id, persona_key, expires_at, salience, updated_at);
 
             CREATE TABLE IF NOT EXISTS ongoing_actions (
                 action_id TEXT PRIMARY KEY,

@@ -45,8 +45,10 @@ def interpretation():
             "summary_text": "普段はほうじ茶を好む。", "evidence_text": "本人が普段の好みを述べた。",
             "confidence_hint": "high",
         }],
+        "commitment_updates": [],
         "episode_affects": [deepcopy(SELF_CONCERN), deepcopy(RELATIONSHIP_CARE)],
-        "drive_updates": [], "correction_status": "no_correction", "selected_targets": [],
+        "interest_updates": {"create": [], "update": [], "end": []},
+        "correction_status": "no_correction", "selected_targets": [],
     }
 
 
@@ -596,21 +598,21 @@ def test_assistant_example_cannot_be_saved_by_calling_it_a_relationship_inferenc
     assert completion.call_count == 2
 
 
-def test_interest_is_available_at_turn_commit_and_keeps_appointment_processing_separate(turn):
+def test_interest_is_available_at_turn_commit_and_supports_speech_end(turn):
     consolidator, store, arguments, completion = turn
     state = arguments["state"]
     memory_set_id = state["selected_memory_set_id"]
 
     def load_interests(at=CURRENT_TIME):
-        return store.list_drive_states(
+        return store.list_interest_states(
             memory_set_id=memory_set_id, current_time=at, limit=3,
-            persona_key=drive_persona_key(state), kinds=("interest",),
+            persona_key=drive_persona_key(state),
         )
 
-    def consolidate(updates, *, expected_calls):
+    def consolidate(interest_updates, *, expected_calls):
         payload = interpretation()
         payload["candidate_memory_units"] = []
-        payload["drive_updates"] = updates
+        payload["interest_updates"] = interest_updates
         completion.reset_mock()
         completion.return_value = provider_response(payload)
         trace, _ = consolidator.consolidate_turn(**arguments)
@@ -626,42 +628,34 @@ def test_interest_is_available_at_turn_commit_and_keeps_appointment_processing_s
         arguments["memory_context"]["person_utterances"] = []
 
     template = {
-        "operation": "create", "drive_id": None,
+        "evidence_refs": ["event:input"],
+        "reason_summary": "友人が発熱して心配だという発言を受け、経過を気にかける。",
         "focus_scope_type": "relationship", "focus_scope_key": "self|person:test",
         "summary_text": "次の機会に友人の体調が落ち着いたか気にかけたい。",
-        "salience": 0.91, "evidence_refs": ["event:input"],
+        "salience": 0.91,
     }
-    invalid = {**template, "focus_scope_key": "self|person:unknown"}
-    invalid_shape = {**template, "subject_hint": "person:unknown"}
-    update = consolidate([template, invalid, invalid_shape], expected_calls=1)
+    invalid_person = {**template, "focus_scope_key": "self|person:unknown"}
+    invalid_shape = {**template, "extra": "unexpected"}
+    update = consolidate({"create": [template, invalid_person, invalid_shape], "update": [], "end": []}, expected_calls=1)
     assert [item["item_index"] for item in update["rejected"]] == [1, 2]
-    assert update["applied"] == [{
-        "operation": "create", "drive_id": load_interests()[0]["drive_id"], "evidence_refs": ["event:input"],
-    }]
+    assert all(item["operation"] == "create" for item in update["rejected"])
     interest, = load_interests()
+    assert update["applied"] == [{
+        "operation": "create", "drive_id": interest["drive_id"],
+        "evidence_refs": ["event:input"], "reason_summary": template["reason_summary"],
+    }]
     assert interest["summary_text"] == template["summary_text"]
     assert interest["expires_at"] == "2026-10-19T09:00:00+09:00"
     assert interest["supporting_episode_id"]
     assert load_interests("2026-10-19T09:00:00+09:00") == []
 
-    consolidate([template], expected_calls=1)
+    # 同一サイクルの冪等性
+    consolidate({"create": [template], "update": [], "end": []}, expected_calls=1)
     assert load_interests() == [interest]
-
-    # 旧要約系の行は、読み取りの時点で除外される。
-    with store.memory_store._memory_db() as conn:
-        store.memory_store._insert_drive_state(conn, {
-            **interest, "drive_id": "drive:old-summary", "drive_kind": "relationship_attunement",
-        })
-    store.replace_commitment_drive_states(memory_set_id=memory_set_id, drive_states=[])
-    assert load_interests() == [interest]
-    assert store.list_drive_states(
-        memory_set_id=memory_set_id, current_time=CURRENT_TIME, limit=3,
-        persona_key=drive_persona_key(state),
-    ) == [interest]
 
     different_persona = deepcopy(state)
     different_persona["personas"][state["selected_persona_id"]]["persona_prompt"] += "\n静かに話す。"
-    assert store.list_drive_states(
+    assert store.list_interest_states(
         memory_set_id=memory_set_id, current_time=CURRENT_TIME, limit=3,
         persona_key=drive_persona_key(different_persona),
     ) == []
@@ -676,28 +670,50 @@ def test_interest_is_available_at_turn_commit_and_keeps_appointment_processing_s
     assert not service._has_autonomous_initiative_context(state=state, current_time=CURRENT_TIME)
 
     advance("2026-10-17T10:00:00+09:00", "cycle:interest-refresh")
-    update_item = {
-        **template, "operation": "update", "drive_id": interest["drive_id"],
-        "focus_scope_type": None, "focus_scope_key": None,
+    input_id = arguments["events"][0]["event_id"]
+    speech_id = arguments["events"][2]["event_id"]
+    # 変化がない（本文も重要度も同じ）延命 update は reject
+    same_text_update = {
+        "drive_id": interest["drive_id"], "evidence_refs": [input_id],
+        "reason_summary": "引き続き気にかけている。",
+        "summary_text": template["summary_text"], "salience": template["salience"],
     }
-    assert consolidate([update_item], expected_calls=1)["result_status"] == "rejected"
+    assert consolidate({"create": [], "update": [same_text_update], "end": []}, expected_calls=1)["result_status"] == "rejected"
     assert load_interests() == [interest]
-    assert consolidate([], expected_calls=1)["result_status"] == "no_change"
+    # 空操作ならそのまま維持
+    assert consolidate({"create": [], "update": [], "end": []}, expected_calls=1)["result_status"] == "no_change"
     assert load_interests() == [interest]
-    assert consolidate([
-        {**update_item, "evidence_refs": [arguments["events"][2]["event_id"]]},
-    ], expected_calls=1)["result_status"] == "rejected"
+    # speech だけの update（延命）は reject
+    speech_update = {
+        "drive_id": interest["drive_id"], "evidence_refs": [speech_id],
+        "reason_summary": "自己発話だけで更新しようとする。",
+        "summary_text": "友人の回復をさらに気にかける。", "salience": 0.92,
+    }
+    assert consolidate({"create": [], "update": [speech_update], "end": []}, expected_calls=1)["result_status"] == "rejected"
     assert load_interests() == [interest]
-    assert consolidate([
-        {**update_item, "evidence_refs": [arguments["events"][0]["event_id"]]},
-    ], expected_calls=1)["result_status"] == "updated"
+    # 新しい person 発話で実質変化がある update は受理
+    progressed_update = {
+        "drive_id": interest["drive_id"], "evidence_refs": [input_id],
+        "reason_summary": "熱は下がったが咳が続いているとの続報を受けた。",
+        "summary_text": "友人の咳が落ち着いたか気にかけたい。", "salience": 0.85,
+    }
+    assert consolidate({"create": [], "update": [progressed_update], "end": []}, expected_calls=1)["result_status"] == "updated"
     refreshed, = load_interests()
     assert refreshed["drive_id"] == interest["drive_id"]
+    assert refreshed["summary_text"] == progressed_update["summary_text"]
     assert refreshed["expires_at"] == "2026-10-19T10:00:00+09:00"
 
+    # end は当回の自己 speech を根拠にしても終了できる（履行・解決による解消）
     advance("2026-10-17T11:00:00+09:00", "cycle:interest-end")
-    assert consolidate([{
-        **update_item, "operation": "end", "summary_text": None, "salience": None,
-        "evidence_refs": [arguments["events"][0]["event_id"]],
-    }], expected_calls=1)["result_status"] == "updated"
-    assert load_interests() == []
+    end_speech_id = arguments["events"][2]["event_id"]
+    end_result = consolidate({
+        "create": [], "update": [],
+        "end": [{
+            "drive_id": interest["drive_id"],
+            "evidence_refs": [end_speech_id],
+            "reason_summary": "当回の応答で確認と伝達を終えて区切りがついた。",
+        }],
+    }, expected_calls=1)
+    assert end_result["result_status"] == "updated"
+    assert end_result["applied"][0]["operation"] == "end"
+    assert load_interests("2026-10-17T11:00:00+09:00") == []

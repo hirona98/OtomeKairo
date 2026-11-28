@@ -45,16 +45,21 @@ class LLMMockMemoryMixin:
             "salience": 0.72 if normalized else 0.2,
         }
 
-        # 候補memory unit群
-        candidate_memory_units = self._mock_candidate_memory_units(
+        # 候補memory unit群と既存約束の状態遷移
+        active_commitments = (memory_context or {}).get("active_commitments") or []
+        evidence_sources = (memory_context or {}).get("evidence_sources") or []
+        input_ref = next(item["ref"] for item in evidence_sources if "input" in item["usage_roles"])
+        candidate_memory_units, commitment_updates = self._mock_memory_candidates_and_commitments(
             normalized,
             person_ref=person_ref,
             person_display_name=person_display_name,
+            active_commitments=active_commitments,
+            input_ref=input_ref,
         )
         for candidate in candidate_memory_units:
             source = candidate["qualifiers_hint"].pop("source", "inference")
             candidate["grounding"] = {
-                "evidence_refs": [next(item["ref"] for item in memory_context["evidence_sources"] if "input" in item["usage_roles"])],
+                "evidence_refs": [input_ref],
                 "support_kind": {"explicit_statement": "person_statement", "explicit_correction": "person_correction",
                                  "explicit_confirmation": "person_confirmation"}.get(source, "inference"),
                 "retention": "long_term", "retention_reason": "モックで継続理解として設定された候補。",
@@ -67,8 +72,9 @@ class LLMMockMemoryMixin:
         payload = {
             "episode": episode,
             "candidate_memory_units": candidate_memory_units,
+            "commitment_updates": commitment_updates,
             "episode_affects": episode_affects,
-            "drive_updates": [],
+            "interest_updates": {"create": [], "update": [], "end": []},
         }
         if correction_targets:
             payload["correction_status"] = "no_correction"
@@ -307,6 +313,45 @@ class LLMMockMemoryMixin:
             )
 
         return [self._mock_candidate_memo(candidate) for candidate in candidates]
+
+    def _mock_memory_candidates_and_commitments(
+        self,
+        normalized: str,
+        *,
+        person_ref: str,
+        person_display_name: str,
+        active_commitments: list[dict[str, Any]],
+        input_ref: str,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        candidates = self._mock_candidate_memory_units(
+            normalized,
+            person_ref=person_ref,
+            person_display_name=person_display_name,
+        )
+        commitment_updates: list[dict[str, Any]] = []
+        remaining_candidates: list[dict[str, Any]] = []
+        for candidate in candidates:
+            if candidate["memory_type"] != "commitment":
+                remaining_candidates.append(candidate)
+                continue
+            target_state = candidate["qualifiers_hint"].get("commitment_state") or "open"
+            matching = next(
+                (item for item in active_commitments if item.get("scope_key") == candidate["subject_hint"]),
+                active_commitments[0] if active_commitments else None,
+            )
+            if matching is not None:
+                if target_state != matching.get("commitment_state"):
+                    commitment_updates.append({
+                        "memory_unit_id": matching["memory_unit_id"],
+                        "evidence_refs": [input_ref],
+                        "reason_summary": "モック入力で約束の履行状態変化が示された。",
+                        "commitment_state": target_state,
+                        "summary_text": candidate["summary_text"],
+                    })
+                continue
+            if target_state not in {"done", "cancelled"}:
+                remaining_candidates.append(candidate)
+        return remaining_candidates, commitment_updates
 
     def _mock_candidate_memo(self, candidate: dict[str, Any]) -> dict[str, Any]:
         # mock 内部候補を memory_interpretation の候補メモ契約へ落とす。

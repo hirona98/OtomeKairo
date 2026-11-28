@@ -7,10 +7,15 @@ from otomekairo.llm.client import LLMClient
 from otomekairo.llm.contexts import build_persona_context
 from otomekairo.llm.contracts import known_person_refs_from_context
 from otomekairo.memory.actions import MemoryActionResolver
+from otomekairo.memory.commitment_updates import (
+    TERMINAL_COMMITMENT_SALIENCE_CAP,
+    build_commitment_update_actions,
+    prepare_commitment_updates,
+)
 from otomekairo.memory.correction import MemoryCorrectionReconciler
-from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND, drive_persona_key
+from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, drive_persona_key
 from otomekairo.memory.grounding import grounded_candidate, memory_evidence_sources
-from otomekairo.memory.interest import prepare_interest_updates
+from otomekairo.memory.interest import empty_interest_updates, prepare_interest_updates
 from otomekairo.memory.reflection.consolidator import ReflectiveConsolidator
 from otomekairo.memory.utils import clamp_score, merged_event_ids, normalized_text_list, now_iso, optional_text
 from otomekairo.memory.vector import MemoryVectorIndexer
@@ -81,13 +86,37 @@ class MemoryConsolidator:
             events=events,
         )
         persona_key = drive_persona_key(state)
-        active_drives = self.store.list_drive_states(
-            memory_set_id=selected_memory_set_id, current_time=finished_at,
-            persona_key=persona_key, kinds=(INTEREST_DRIVE_KIND,), limit=DRIVE_MAX_ACTIVE,
+        active_drives = self.store.list_interest_states(
+            memory_set_id=selected_memory_set_id,
+            current_time=finished_at,
+            persona_key=persona_key,
+            limit=DRIVE_MAX_ACTIVE,
         )
         interpretation_context["active_drives"] = [
-            {key: drive[key] for key in ("drive_id", "focus_scope_type", "focus_scope_key", "summary_text")}
+            {
+                key: drive[key]
+                for key in ("drive_id", "focus_scope_type", "focus_scope_key", "summary_text", "source_updated_at", "expires_at")
+            }
             for drive in active_drives
+        ]
+        active_commitments = self.store.list_active_commitments(
+            memory_set_id=selected_memory_set_id,
+            current_time=finished_at,
+            limit=32,
+        )
+        interpretation_context["active_commitments"] = [
+            {
+                "memory_unit_id": unit["memory_unit_id"],
+                "summary_text": unit["summary_text"],
+                "commitment_state": unit["commitment_state"],
+                "commitment_actor": (unit.get("qualifiers") or {}).get("commitment_actor"),
+                "scope_type": unit["scope_type"],
+                "scope_key": unit["scope_key"],
+                "formed_at": unit.get("formed_at"),
+                "last_confirmed_at": unit.get("last_confirmed_at"),
+                "valid_to": unit.get("valid_to"),
+            }
+            for unit in active_commitments
         ]
         evidence_sources = memory_evidence_sources(
             input_text=input_text, speech_text=speech_payload["speech_text"] if speech_payload else None,
@@ -132,6 +161,43 @@ class MemoryConsolidator:
             ),
             finished_at=finished_at,
         )
+        corrected_memory_unit_ids = {
+            str(action["memory_unit_id"])
+            for action in correction_actions
+            if action.get("memory_unit_id")
+        }
+        prepared_commitment_updates, rejected_commitments = prepare_commitment_updates(
+            updates=interpretation.get("commitment_updates", []),
+            active_commitments=active_commitments,
+            evidence_sources=evidence_sources,
+            episode=episode,
+            corrected_memory_unit_ids=corrected_memory_unit_ids,
+        )
+        commitment_update_actions = build_commitment_update_actions(
+            action_resolver=self.action_resolver,
+            memory_set_id=selected_memory_set_id,
+            finished_at=finished_at,
+            cycle_id=cycle_id,
+            event_ids=event_ids,
+            updates=prepared_commitment_updates,
+        )
+        commitment_state_update = {
+            "result_status": (
+                "updated"
+                if prepared_commitment_updates
+                else ("rejected" if rejected_commitments else "no_change")
+            ),
+            "applied": [
+                {
+                    "memory_unit_id": item["memory_unit_id"],
+                    "commitment_state": item["commitment_state"],
+                    "evidence_refs": item["evidence_refs"],
+                    "reason_summary": item["reason_summary"],
+                }
+                for item in prepared_commitment_updates
+            ],
+            "rejected": rejected_commitments,
+        }
 
         # 記憶アクション群
         candidates: list[dict[str, Any]] = []
@@ -145,13 +211,14 @@ class MemoryConsolidator:
                     **provenance,
                 }
             candidates.append(candidate)
+        prior_actions = [*correction_actions, *commitment_update_actions]
         normal_actions = self.action_resolver.resolve_memory_actions_batch(
             memory_set_id=selected_memory_set_id, finished_at=finished_at,
             event_ids=event_ids, cycle_ids=[cycle_id], candidates=candidates,
             embedding_definition=embedding_definition,
-            pending_memory_units=[action["memory_unit"] for action in correction_actions],
+            pending_memory_units=[action["memory_unit"] for action in prior_actions],
         )
-        memory_actions = [*correction_actions, *normal_actions]
+        memory_actions = [*prior_actions, *normal_actions]
 
         # episode affect群
         episode_affects = [
@@ -165,7 +232,7 @@ class MemoryConsolidator:
         ]
 
         interest_updates, rejected_interests = prepare_interest_updates(
-            updates=interpretation.get("drive_updates"),
+            updates=interpretation.get("interest_updates", empty_interest_updates()),
             active_drives=active_drives,
             evidence_sources=evidence_sources,
             episode=episode,
@@ -173,7 +240,13 @@ class MemoryConsolidator:
         )
         if interest_updates and drive_persona_key(self.store.read_state()) != persona_key:
             rejected_interests.extend(
-                {"item_index": item["item_index"], "reason": "選択中の人格が変更されました。"}
+                {
+                    "operation": item["operation"],
+                    "item_index": item["item_index"],
+                    **({"drive_id": item["drive_id"]} if item["drive_id"] is not None else {}),
+                    "evidence_refs": item["supporting_evidence_refs"],
+                    "reason": "選択中の人格が変更されました。",
+                }
                 for item in interest_updates
             )
             interest_updates = []
@@ -206,6 +279,7 @@ class MemoryConsolidator:
                     for item in interpretation["candidate_memory_units"]
                 ],
                 "correction_reconciliation": correction_trace,
+                "commitment_state_update": commitment_state_update,
                 "episode_affect_count": len(episode_affects),
                 "updated_memory_unit_ids": [
                     action["memory_unit_id"]
@@ -248,13 +322,6 @@ class MemoryConsolidator:
                         "dirty_reasons": [],
                         "llm_call_count": 0,
                     },
-                    "drive_state_update": {
-                        "result_status": "queued",
-                        "active_drive_ids": [],
-                        "removed_drive_ids": [],
-                        "drive_summaries": [],
-                        "scope_supports": [],
-                    },
                     "affect_state_update": {
                         "result_status": "queued",
                         "created_affect_state_ids": [],
@@ -270,13 +337,6 @@ class MemoryConsolidator:
                         "memory_link_ids": [],
                     },
                     "failure_reason": None,
-                },
-                "drive_state_update": {
-                    "result_status": "queued",
-                    "active_drive_ids": [],
-                    "removed_drive_ids": [],
-                    "drive_summaries": [],
-                    "scope_supports": [],
                 },
             },
             self._build_postprocess_job(
@@ -362,6 +422,7 @@ class MemoryConsolidator:
             after = deepcopy(unit)
             after["commitment_state"] = target_state
             after["summary_text"] = summaries_by_id[unit["memory_unit_id"]]
+            after["salience"] = min(clamp_score(unit.get("salience")), TERMINAL_COMMITMENT_SALIENCE_CAP)
             after["last_confirmed_at"] = finished_at if target_state == "done" else after.get("last_confirmed_at")
             after["evidence_event_ids"] = merged_event_ids(after.get("evidence_event_ids", []), evidence_event_ids)
             qualifiers = dict(after.get("qualifiers", {}))
@@ -561,13 +622,6 @@ class MemoryConsolidator:
                 "dirty_scope_count": 0,
                 "dirty_reasons": [],
                 "llm_call_count": 0,
-            },
-            "drive_state_update": {
-                "result_status": "not_started",
-                "active_drive_ids": [],
-                "removed_drive_ids": [],
-                "drive_summaries": [],
-                "scope_supports": [],
             },
             "affect_state_update": {
                 "result_status": "not_started",

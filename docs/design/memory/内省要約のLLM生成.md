@@ -387,7 +387,6 @@ LLM が失敗したときに、古いロジック生成へ戻すことはしな�
 この記録自体を架空の scope の失敗や再試行対象には数えない。要求した ref の欠落は、別途 `failed_scopes` に残す。
 
 inspection で現在地を追いやすくするため、`memory_trace.reflective_consolidation` にも summary generation の件数要約を持たせる。
-あわせて `memory_trace.drive_state_update.scope_supports` に、scope、support 種別、summary 更新有無を残す。
 
 監査 event は `reflective_summary_generation_failure` とし、scope 単位の失敗を追えるようにする。
 対応先を特定できない項目は `reflective_summary_response_contract_failure` として、`response_errors` と同じ項目を残す。

@@ -267,12 +267,13 @@ def test_interest_reaches_a_started_wake_without_an_extra_decision(tmp_path):
         generate.reset_mock()
 
         drive_id = service.store.allocate_id("drive")
+        now = service._now_iso()
         with service.store.memory_store._memory_db() as conn:
-            service.store.memory_store._insert_drive_state(conn, {
+            service.store.memory_store._insert_interest_state(conn, {
                 "drive_id": drive_id, "memory_set_id": memory_set_id, "drive_kind": "interest",
                 "persona_key": drive_persona_key(state), "summary_text": "次の機会に作業環境の変化を気にかけたい。",
                 "focus_scope_type": "self", "focus_scope_key": "self", "salience": 0.95,
-                "updated_at": service._now_iso(), "expires_at": "2040-01-01T00:00:00+09:00",
+                "source_updated_at": now, "updated_at": now, "expires_at": "2040-01-01T00:00:00+09:00",
             })
         with_interest = service.trigger_wake("test-token", request)
 

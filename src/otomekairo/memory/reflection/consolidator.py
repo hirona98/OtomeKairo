@@ -12,7 +12,6 @@ from otomekairo.memory.reflection.constants import (
     REFLECTION_MEMORY_LIMIT,
     REFLECTIVE_SCOPE_TYPES,
 )
-from otomekairo.memory.reflection.drive import MemoryReflectionDriveMixin
 from otomekairo.memory.reflection.summary import MemoryReflectionSummaryMixin
 from otomekairo.memory.utils import action_counts, now_iso, unique_memory_unit_ids
 from otomekairo.memory.vector import MemoryVectorIndexer
@@ -22,7 +21,6 @@ from otomekairo.store.file_store import FileStore
 # 内省
 class ReflectiveConsolidator(
     MemoryReflectionSummaryMixin,
-    MemoryReflectionDriveMixin,
     MemoryReflectionAffectMixin,
 ):
     def __init__(
@@ -50,7 +48,6 @@ class ReflectiveConsolidator(
         # トリガー確認
         memory_set_id = state["selected_memory_set_id"]
         summary_generation = self._empty_summary_generation()
-        drive_state_update = self._empty_drive_state_update()
         affect_state_update = self._empty_affect_state_update("not_started")
         memory_link_update = self._empty_memory_link_update("not_started")
         latest_run = self.store.get_latest_reflection_run(memory_set_id)
@@ -72,7 +69,6 @@ class ReflectiveConsolidator(
                 "trigger_reasons": [],
                 "affected_memory_unit_ids": [],
                 "summary_generation": summary_generation,
-                "drive_state_update": drive_state_update,
                 "affect_state_update": self._empty_affect_state_update("not_triggered"),
                 "memory_link_update": self._empty_memory_link_update("not_triggered"),
                 "failure_reason": None,
@@ -209,17 +205,6 @@ class ReflectiveConsolidator(
                 result_status = "failed"
                 failure_reason = str(exc)
 
-            # 派生状態
-            summary_update_index = self._summary_update_index(summary_actions)
-            drive_state_update = self._refresh_drive_states(
-                memory_set_id=memory_set_id,
-                finished_at=finished_reflection_at,
-                selected_persona=selected_persona,
-                affect_states=affect_states,
-                scope_support_index=scope_support_index,
-                summary_update_index=summary_update_index,
-            )
-
             # 内省実行
             affected_memory_unit_ids = unique_memory_unit_ids(reflection_actions)
             self.store.upsert_reflection_run(
@@ -234,7 +219,6 @@ class ReflectiveConsolidator(
                     "affected_memory_unit_ids": affected_memory_unit_ids,
                     "action_counts": action_counts(reflection_actions),
                     "summary_generation": summary_generation,
-                    "drive_state_update": drive_state_update,
                     "affect_state_update": affect_state_update,
                     "memory_link_update": memory_link_update,
                     "failure_reason": failure_reason,
@@ -248,7 +232,6 @@ class ReflectiveConsolidator(
                 "trigger_reasons": trigger_reasons,
                 "affected_memory_unit_ids": affected_memory_unit_ids,
                 "summary_generation": summary_generation,
-                "drive_state_update": drive_state_update,
                 "affect_state_update": affect_state_update,
                 "memory_link_update": memory_link_update,
                 "failure_reason": failure_reason,
@@ -269,7 +252,6 @@ class ReflectiveConsolidator(
                     "affected_memory_unit_ids": unique_memory_unit_ids(reflection_actions),
                     "action_counts": action_counts(reflection_actions),
                     "summary_generation": summary_generation,
-                    "drive_state_update": drive_state_update,
                     "affect_state_update": affect_state_update,
                     "memory_link_update": memory_link_update,
                     "failure_reason": failure_reason,
@@ -281,7 +263,6 @@ class ReflectiveConsolidator(
                 "trigger_reasons": trigger_reasons,
                 "affected_memory_unit_ids": unique_memory_unit_ids(reflection_actions),
                 "summary_generation": summary_generation,
-                "drive_state_update": drive_state_update,
                 "affect_state_update": affect_state_update,
                 "memory_link_update": memory_link_update,
                 "failure_reason": failure_reason,

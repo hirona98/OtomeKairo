@@ -39,7 +39,7 @@ class CurrentConfigApiTests(unittest.TestCase):
         with (
             patch.object(service, "_clear_pending_intent_candidates", create=True),
             patch.object(service, "_reload_audio_runtime_settings", create=True),
-            patch.object(service.store, "clear_interest_drive_states", create=True) as clear_interests,
+            patch.object(service.store, "clear_interest_states", create=True) as clear_interests,
         ):
             service.replace_persona("token", persona["persona_id"], persona)
             clear_interests.assert_called_once_with(memory_set_ids=list(service.store.read_state()["memory_sets"]))

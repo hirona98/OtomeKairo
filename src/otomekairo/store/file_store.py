@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from otomekairo.memory.drive_state import COMMITMENT_DRIVE_KINDS, DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND
+from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND
 from otomekairo.memory.utils import now_iso, stable_json
 from otomekairo.store.affect import StoreAffectMixin
 from otomekairo.store.activity import StoreActivityMixin
@@ -501,54 +501,52 @@ class SQLiteMemoryStore(
             return None
         return json.loads(row["payload_json"])
 
-    def list_drive_states(
+    def list_interest_states(
         self,
         *,
         memory_set_id: str,
         current_time: str,
-        limit: int,
-        persona_key: str | None = None,
-        kinds: tuple[str, ...] = (*COMMITMENT_DRIVE_KINDS, INTEREST_DRIVE_KIND),
+        persona_key: str,
+        limit: int = DRIVE_MAX_ACTIVE,
     ) -> list[dict[str, Any]]:
-        placeholders = ", ".join("?" for _ in kinds)
         with self._memory_db_read() as conn:
             rows = conn.execute(
-                f"""
+                """
                 SELECT payload_json
-                FROM drive_states
+                FROM interest_states
                 WHERE memory_set_id = ?
+                  AND persona_key = ?
                   AND expires_at > ?
-                  AND json_extract(payload_json, '$.drive_kind') IN ({placeholders})
-                  AND (
-                    json_extract(payload_json, '$.drive_kind') != ?
-                    OR json_extract(payload_json, '$.persona_key') = ?
-                  )
                 ORDER BY salience DESC, updated_at DESC, rowid DESC
                 LIMIT ?
                 """,
-                (memory_set_id, current_time, *kinds, INTEREST_DRIVE_KIND, persona_key, limit),
+                (memory_set_id, persona_key, current_time, limit),
             ).fetchall()
-
-        # 結果
         return [json.loads(row["payload_json"]) for row in rows]
 
-    def replace_commitment_drive_states(
+    def list_active_commitments(
         self,
         *,
         memory_set_id: str,
-        drive_states: list[dict[str, Any]],
-    ) -> None:
-        # トランザクション
-        with self._memory_db() as conn:
-            conn.execute(
+        current_time: str,
+        limit: int = 96,
+    ) -> list[dict[str, Any]]:
+        with self._memory_db_read() as conn:
+            rows = conn.execute(
                 """
-                DELETE FROM drive_states
-                WHERE memory_set_id = ? AND json_extract(payload_json, '$.drive_kind') IN (?, ?)
+                SELECT payload_json
+                FROM memory_units
+                WHERE memory_set_id = ?
+                  AND memory_type = 'commitment'
+                  AND status IN ('inferred', 'confirmed')
+                  AND commitment_state IN ('open', 'waiting_confirmation', 'on_hold')
+                  AND (valid_to IS NULL OR valid_to > ?)
+                ORDER BY salience DESC, COALESCE(last_confirmed_at, formed_at) DESC, rowid DESC
+                LIMIT ?
                 """,
-                (memory_set_id, *COMMITMENT_DRIVE_KINDS),
-            )
-            for drive_state in drive_states:
-                self._insert_drive_state(conn, drive_state)
+                (memory_set_id, current_time, limit),
+            ).fetchall()
+        return [json.loads(row["payload_json"]) for row in rows]
 
     def _apply_interest_updates(
         self,
@@ -578,12 +576,10 @@ class SQLiteMemoryStore(
             else:
                 row = conn.execute(
                     """
-                    SELECT payload_json FROM drive_states
-                    WHERE drive_id = ? AND memory_set_id = ? AND expires_at > ?
-                      AND json_extract(payload_json, '$.drive_kind') = ?
-                      AND json_extract(payload_json, '$.persona_key') = ?
+                    SELECT payload_json FROM interest_states
+                    WHERE drive_id = ? AND memory_set_id = ? AND persona_key = ? AND expires_at > ?
                     """,
-                    (drive_id, memory_set_id, updated_at, INTEREST_DRIVE_KIND, persona_key),
+                    (drive_id, memory_set_id, persona_key, updated_at),
                 ).fetchone()
                 current = json.loads(row["payload_json"]) if row is not None else None
                 if current is not None and current["source_cycle_id"] == cycle_id:
@@ -591,13 +587,19 @@ class SQLiteMemoryStore(
                 if current is None or (
                     current["updated_at"], current["source_cycle_id"]
                 ) != (item["expected_updated_at"], item["expected_cycle_id"]):
-                    rejected.append({"item_index": item["item_index"], "reason": "対象の志向は既に変更されています。"})
+                    rejected.append({
+                        "operation": operation,
+                        "item_index": item["item_index"],
+                        "drive_id": drive_id,
+                        "evidence_refs": item["supporting_evidence_refs"],
+                        "reason": "対象の関心は既に変更されています。",
+                    })
                     continue
 
             if operation == "end":
-                conn.execute("DELETE FROM drive_states WHERE drive_id = ?", (drive_id,))
+                conn.execute("DELETE FROM interest_states WHERE drive_id = ?", (drive_id,))
             else:
-                self._insert_drive_state(conn, {
+                self._insert_interest_state(conn, {
                     "drive_id": drive_id,
                     "memory_set_id": memory_set_id,
                     "drive_kind": INTEREST_DRIVE_KIND,
@@ -607,6 +609,7 @@ class SQLiteMemoryStore(
                     "related_scope_refs": [f"{item['focus_scope_type']}:{item['focus_scope_key']}"],
                     "summary_text": item["summary_text"],
                     "salience": item["salience"],
+                    "reason_summary": item["reason_summary"],
                     "supporting_episode_id": episode["episode_id"],
                     "supporting_evidence_refs": item["supporting_evidence_refs"],
                     "supporting_evidence_event_ids": item["supporting_evidence_event_ids"],
@@ -616,24 +619,24 @@ class SQLiteMemoryStore(
                     "expires_at": item["expires_at"],
                 })
             applied.append({
-                "operation": operation, "drive_id": drive_id, "evidence_refs": item["supporting_evidence_refs"],
+                "operation": operation,
+                "drive_id": drive_id,
+                "evidence_refs": item["supporting_evidence_refs"],
+                "reason_summary": item["reason_summary"],
             })
 
         if applied:
             conn.execute(
                 """
-                DELETE FROM drive_states
-                WHERE memory_set_id = ? AND json_extract(payload_json, '$.drive_kind') = ?
+                DELETE FROM interest_states
+                WHERE memory_set_id = ?
                   AND (expires_at <= ? OR drive_id IN (
-                    SELECT drive_id FROM drive_states
-                    WHERE memory_set_id = ? AND expires_at > ?
-                      AND json_extract(payload_json, '$.drive_kind') = ?
-                      AND json_extract(payload_json, '$.persona_key') = ?
+                    SELECT drive_id FROM interest_states
+                    WHERE memory_set_id = ? AND persona_key = ? AND expires_at > ?
                     ORDER BY salience DESC, updated_at DESC, rowid DESC LIMIT -1 OFFSET ?
                   ))
                 """,
-                (memory_set_id, INTEREST_DRIVE_KIND, updated_at, memory_set_id, updated_at,
-                 INTEREST_DRIVE_KIND, persona_key, DRIVE_MAX_ACTIVE),
+                (memory_set_id, updated_at, memory_set_id, persona_key, updated_at, DRIVE_MAX_ACTIVE),
             )
         return {
             "result_status": "updated" if applied else ("rejected" if rejected else "no_change"),
@@ -641,16 +644,11 @@ class SQLiteMemoryStore(
             "rejected": rejected,
         }
 
-    def clear_drive_states(self, *, memory_set_id: str) -> None:
-        # トランザクション
-        with self._memory_db() as conn:
-            conn.execute("DELETE FROM drive_states WHERE memory_set_id = ?", (memory_set_id,))
-
-    def clear_interest_drive_states(self, *, memory_set_ids: list[str]) -> None:
+    def clear_interest_states(self, *, memory_set_ids: list[str]) -> None:
         with self._memory_db() as conn:
             conn.executemany(
-                "DELETE FROM drive_states WHERE memory_set_id = ? AND json_extract(payload_json, '$.drive_kind') = ?",
-                [(memory_set_id, INTEREST_DRIVE_KIND) for memory_set_id in memory_set_ids],
+                "DELETE FROM interest_states WHERE memory_set_id = ?",
+                [(memory_set_id,) for memory_set_id in memory_set_ids],
             )
 
     def get_ongoing_action(
@@ -1614,23 +1612,26 @@ class SQLiteMemoryStore(
         # 結果
         return [json.loads(row["payload_json"]) for row in rows]
 
-    def _insert_drive_state(self, conn: sqlite3.Connection, record: dict[str, Any]) -> None:
-        # 追加
+    def _insert_interest_state(self, conn: sqlite3.Connection, record: dict[str, Any]) -> None:
         conn.execute(
             """
-            INSERT OR REPLACE INTO drive_states (
+            INSERT OR REPLACE INTO interest_states (
                 drive_id,
                 memory_set_id,
+                persona_key,
                 salience,
+                source_updated_at,
                 updated_at,
                 expires_at,
                 payload_json
-            ) VALUES (?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record["drive_id"],
                 record["memory_set_id"],
+                record["persona_key"],
                 record["salience"],
+                record["source_updated_at"],
                 record["updated_at"],
                 record["expires_at"],
                 self._to_json(record),
