@@ -153,6 +153,11 @@ MEMORY_TYPE_VALUES = {
     "interpretation",
     "summary",
 }
+COMMITMENT_ACTOR_VALUES = {
+    "self",
+    "mutual",
+    "other",
+}
 
 MEMORY_CORRECTION_STATUS_VALUES = {
     "no_correction",
@@ -1224,6 +1229,18 @@ def validate_memory_interpretation_contract(
             validate_timestamp_fields(candidate["qualifiers_hint"])
         except ValueError as exc:
             raise LLMError(f"MemoryInterpretation candidate_memory_unit.qualifiers_hint: {exc}") from exc
+        actor = candidate["qualifiers_hint"].get("commitment_actor")
+        if candidate["memory_type"] == "commitment":
+            if not isinstance(actor, str) or actor not in COMMITMENT_ACTOR_VALUES:
+                raise LLMError(
+                    "MemoryInterpretation candidate_memory_unit.qualifiers_hint.commitment_actor は "
+                    "memory_type=commitment のとき self / mutual / other のいずれかが必要です。"
+                )
+        elif "commitment_actor" in candidate["qualifiers_hint"]:
+            raise LLMError(
+                "MemoryInterpretation candidate_memory_unit.qualifiers_hint.commitment_actor は "
+                "memory_type=commitment の候補にだけ指定できます。"
+            )
         if not isinstance(candidate["summary_text"], str) or not candidate["summary_text"].strip():
             raise LLMError("MemoryInterpretation candidate_memory_unit.summary_text が不正です。")
         if not isinstance(candidate["evidence_text"], str) or not candidate["evidence_text"].strip():

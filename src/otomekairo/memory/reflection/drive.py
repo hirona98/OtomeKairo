@@ -134,7 +134,7 @@ class MemoryReflectionDriveMixin:
         affect_states: list[dict[str, Any]],
         scope_support_index: dict[tuple[str, str], dict[str, Any]],
     ) -> dict[str, Any] | None:
-        if unit["memory_type"] != "commitment" or self._drive_commitment_is_transient_support(unit):
+        if not self._is_eligible_commitment_for_drive(unit):
             return None
         state = unit.get("commitment_state")
         if state not in DRIVE_COMMITMENT_STATE_WEIGHTS:
@@ -201,21 +201,15 @@ class MemoryReflectionDriveMixin:
             "expires_at": expires_at.isoformat(),
         }
 
-    def _drive_commitment_is_transient_support(self, unit: dict[str, Any]) -> bool:
+    def _is_eligible_commitment_for_drive(self, unit: dict[str, Any]) -> bool:
+        if unit.get("memory_type") != "commitment":
+            return False
         qualifiers = unit.get("qualifiers")
         if not isinstance(qualifiers, dict):
             qualifiers = {}
-        predicate = unit.get("predicate")
-        transient_predicate = predicate in {"provide_support", "support_posture", "waits_for", "watch_over", "stand_by"}
         if qualifiers.get("scope_duration") in {"turn", "session"}:
-            return True
-        if qualifiers.get("source") in {"assistant_response", "assistant_self_statement"}:
-            return True
-        if qualifiers.get("commitment_actor") in {"self", "assistant"}:
-            return True
-        if transient_predicate and qualifiers.get("source") == "inference":
-            return True
-        return False
+            return False
+        return qualifiers.get("commitment_actor") in {"self", "mutual"}
 
     def _drive_source_updated_at(self, *, unit: dict[str, Any], finished_at: str) -> str:
         for key in ("last_confirmed_at", "formed_at"):

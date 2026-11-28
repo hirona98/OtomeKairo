@@ -37,7 +37,7 @@ def test_normalization_and_entity_indexes_preserve_the_value_boundary():
     candidate = {
         "memory_type": "commitment", "scope": "topic", "subject_hint": "topic:test",
         "predicate_hint": "sharing_boundary", "object_hint": {"kind": "value", "value": body},
-        "qualifiers_hint": {}, "summary_text": "架空の共有条件。", "confidence_hint": "high",
+        "qualifiers_hint": {"commitment_actor": "self"}, "summary_text": "架空の共有条件。", "confidence_hint": "high",
         "evidence_text": "架空の本人報告。",
     }
     unit = resolver._normalized_candidate_memo(candidate, finished_at="2026-10-04T09:00:06+09:00")

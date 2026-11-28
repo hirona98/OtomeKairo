@@ -61,20 +61,9 @@ SALIENCE_HINT_SCORES = {
     "medium": 0.58,
     "high": 0.78,
 }
-WEAK_COMMITMENT_SOURCE_VALUES = {
-    "assistant_response",
-    "assistant_self_statement",
-}
 SESSION_SCOPED_COMMITMENT_HOURS = 6
 SESSION_SCOPED_COMMITMENT_CONFIDENCE_CAP = 0.58
 SESSION_SCOPED_COMMITMENT_SALIENCE_CAP = 0.36
-TRANSIENT_SUPPORT_PREDICATES = {
-    "provide_support",
-    "support_posture",
-    "waits_for",
-    "watch_over",
-    "stand_by",
-}
 NAMED_ENTITY_REF_PREFIXES = ("person:", "place:", "tool:")
 
 
@@ -853,14 +842,10 @@ class MemoryActionResolver:
         if memory_type == "commitment":
             raw_commitment_state = qualifiers.get("commitment_state")
             commitment_state = raw_commitment_state if raw_commitment_state in COMMITMENT_STATE_VALUES else "open"
-            qualifiers = self._normalized_commitment_qualifiers(
-                qualifiers=qualifiers,
-                predicate=self._normalize_predicate_hint(candidate["predicate_hint"]),
-            )
 
         valid_from = self._optional_string_qualifier(qualifiers.get("valid_from"))
         valid_to = self._optional_string_qualifier(qualifiers.get("valid_to"))
-        if memory_type == "commitment" and qualifiers.get("scope_duration") == "session" and valid_to is None:
+        if memory_type == "commitment" and qualifiers.get("scope_duration") in {"turn", "session"} and valid_to is None:
             valid_to = self._session_scoped_valid_to(finished_at)
 
         status = self._candidate_memo_status(
@@ -894,29 +879,8 @@ class MemoryActionResolver:
             "reason": candidate["evidence_text"].strip(),
         }
 
-    def _normalized_commitment_qualifiers(self, *, qualifiers: dict[str, Any], predicate: str) -> dict[str, Any]:
-        normalized = dict(qualifiers)
-        if normalized.get("grounding", {}).get("support_kind") == "self_commitment":
-            return normalized
-        source = normalized.get("source")
-        actor = normalized.get("commitment_actor")
-        if (
-            source in WEAK_COMMITMENT_SOURCE_VALUES
-            or (source == "inference" and predicate in TRANSIENT_SUPPORT_PREDICATES)
-            or actor in {"self", "assistant"}
-            or predicate in TRANSIENT_SUPPORT_PREDICATES
-        ):
-            normalized.setdefault("scope_duration", "session")
-        return normalized
-
     def _weak_commitment_candidate(self, *, qualifiers: dict[str, Any]) -> bool:
-        if qualifiers.get("grounding", {}).get("support_kind") == "self_commitment":
-            return qualifiers.get("scope_duration") == "session"
-        return (
-            qualifiers.get("scope_duration") == "session"
-            or qualifiers.get("source") in WEAK_COMMITMENT_SOURCE_VALUES
-            or qualifiers.get("commitment_actor") in {"self", "assistant"}
-        )
+        return qualifiers.get("scope_duration") in {"turn", "session"}
 
     def _session_scoped_valid_to(self, finished_at: str) -> str:
         return (local_datetime(finished_at) + timedelta(hours=SESSION_SCOPED_COMMITMENT_HOURS)).isoformat()

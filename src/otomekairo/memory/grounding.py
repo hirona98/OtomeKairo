@@ -14,7 +14,7 @@ PERSON_SUPPORT_KINDS = {"person_statement", "person_confirmation", "person_corre
 SOURCE_BY_SUPPORT = {
     "person_statement": "explicit_statement", "person_confirmation": "explicit_confirmation",
     "person_correction": "explicit_correction", "verified_result": "verified_result",
-    "independent_events": "independent_events", "self_commitment": "assistant_response",
+    "independent_events": "independent_events", "self_commitment": "self_commitment",
     "inference": "inference", "unsupported": "inference",
 }
 

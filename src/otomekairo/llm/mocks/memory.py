@@ -275,6 +275,7 @@ class LLMMockMemoryMixin:
                     "valid_from": None,
                     "valid_to": None,
                     "qualifiers": {
+                        "commitment_actor": "mutual",
                         "source": "inference",
                     },
                     "reason": "後続会話や約束を示す表現が含まれていたため。",

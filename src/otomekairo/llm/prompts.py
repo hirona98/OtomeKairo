@@ -171,6 +171,7 @@ def _qualifiers_hint_shape_instruction() -> str:
         '空のときは "{}" です。'
         "object には必要なら negates_previous, replace_prior, allow_parallel, polarity, commitment_actor, scope_duration, "
         "commitment_focus, valid_from, valid_to を入れます。"
+        "memory_type=commitment のときは qualifiers_hint.commitment_actor に履行主体（self / mutual / other）を必ず入れ、commitment 以外の候補には入れません。"
         "valid_from / valid_to などの機械用日時は、始点や終点を特定できる場合に offset 付き ISO 8601 で表します。"
         "日付や期間だけ分かる情報は自然文の時期として保持し、特定できない日時はキーを省略するか null にします。"
     )
@@ -1464,7 +1465,8 @@ def _decision_recall_evidence_rules() -> str:
         "recall_hint.secondary_recall_focuses は補助焦点として、継続性や確認観点の補助にだけ使ってください。\n"
         "RecallPack.conflicts は根拠の人物・範囲・時点へ照合します。後の本人報告や条件の充足で解消された履歴は現在の競合と分け、未解決の競合では requires_confirmation=true を優先してください。\n"
         "active_commitments, episodic_evidence, event_evidence は継続根拠に使ってください。\n"
-        "active_commitments に qualifiers.scope_duration=session や qualifiers.source=assistant_response がある場合、それはその場限りの支援姿勢として直近文脈の材料にしてください。\n"
+        "active_commitments に qualifiers.scope_duration=session がある場合はその場限りの支援姿勢として直近文脈の材料にし、"
+        "それ以外の active_commitments は qualifiers.commitment_actor の履行主体に沿って継続中の約束として扱ってください。\n"
     )
 
 
@@ -2078,7 +2080,8 @@ def _build_memory_interpretation_system_prompt() -> str:
         + _drive_updates_instruction()
         + "\n"
         "episode は誰が何を述べた・行った経験かを原資料の時点と確かさに沿って記述します。本人の質問と自己の例示、予定と完了を区別し、その場限りの作業、感情、関心、接し方も episode に残します。\n"
-        "候補メモは、資料が支持する継続的な好み・役割・習慣・生活状況、または履行すべき約束を表します。その場の出来事の重要さと、主張そのものの継続性を分けます。候補がない回は空配列で構いません。\n"
+        "候補メモは、資料が支持する継続的な好み・役割・習慣・生活状況・将来の予定や計画（fact 等）、または履行状態を追跡する約束・合意・未完了タスク（commitment）を表します。その場の出来事の重要さと、主張そのものの継続性を分けます。候補がない回は空配列で構いません。\n"
+        "人物が語った将来の計画・見通し・方針（将来〇〇する予定・つもり等）は、継続理解なら fact、単発の予定なら episode に置きます。commitment は履行・確認・再開・完了の状態管理が必要な具体的な約束・合意に使い、qualifiers_hint.commitment_actor で履行主体を self（自己が履行）、mutual（双方で合意した続きや確認）、other（相手が履行し自己が待つ約束）のいずれかとして明示します。\n"
         "人物に関する理解は元発話の speaker_ref と主語を照合します。構造化された person_ref をそのまま使い、人物参照のない第三者は今回の報告として episode に置きます。人物の習慣や内的注意状態は本人の申告を根拠にし、自己の例示や画面の表示内容はその出所の出来事として残します。\n"
         "当回の観測と過去の想起は、それぞれの source・場所・時刻の範囲で扱います。観測から見えた事実、推測、未確認の属性を区別し、今回の継続理解は一次資料が支える範囲に揃えます。\n"
         "自己の約束は実際の speech と実行登録を根拠にし、受諾・登録・待機・履行完了を区別します。自己が履行する残りは commitment_actor=self と episode.open_loops に保持します。自己の支援姿勢や会話の相槌はその回の経験として扱います。\n"
