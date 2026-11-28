@@ -28,16 +28,6 @@ class ChangeDetection:
 
 
 @dataclass(frozen=True)
-class SensorWake:
-    enabled: bool
-    comparison_interval_seconds: float
-
-    @property
-    def request_timeout_seconds(self) -> float:
-        return self.comparison_interval_seconds * 1.5
-
-
-@dataclass(frozen=True)
 class Config:
     base_url: str
     config_db_path: Path
@@ -113,7 +103,7 @@ class RuntimeConfig:
     enabled: bool
     poll_interval_seconds: float
     change_detection: ChangeDetection
-    channel_wakes: dict[str, SensorWake]
+    wake_channels: frozenset[str]
 
 
 def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
@@ -129,7 +119,7 @@ def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
     poll = _positive(watcher["poll_interval_seconds"], "poll_interval_seconds")
     thresholds = _keys(watcher["channels"], set(CHANNELS), "watcher.channels")
     channel_thresholds = {}
-    channel_wakes = {}
+    wake_channels = set()
     for channel, values in thresholds.items():
         _keys(values, {"enabled", "comparison_interval_seconds", "steady_delta", "rapid_delta"}, f"watcher.channels.{channel}")
         if type(values["enabled"]) is not bool:
@@ -145,5 +135,6 @@ def parse_runtime_config(source: dict, config: Config) -> RuntimeConfig:
             raise ConfigError("steady_delta must be less than rapid_delta")
         if enabled_channels[channel]:
             channel_thresholds[channel] = ChangeThreshold(steady, rapid, comparison)
-            channel_wakes[channel] = SensorWake(values["enabled"], comparison)
-    return RuntimeConfig(source["enabled"], poll, ChangeDetection(poll, channel_thresholds), channel_wakes)
+            if values["enabled"]:
+                wake_channels.add(channel)
+    return RuntimeConfig(source["enabled"], poll, ChangeDetection(poll, channel_thresholds), frozenset(wake_channels))

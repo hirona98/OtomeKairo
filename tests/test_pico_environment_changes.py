@@ -108,9 +108,9 @@ class ManualExecutor:
     def __init__(self, **kwargs):
         self.jobs = []
 
-    def submit(self, send, event, wake):
+    def submit(self, send, event):
         future = Future()
-        self.jobs.append((lambda event: send(event, wake), event, future))
+        self.jobs.append((send, event, future))
         return future
 
     def finish(self, index):
@@ -135,7 +135,7 @@ def report(pattern="rapid_change", delta=0.6):
 def test_wake_is_bounded_deduplicated_and_keeps_triggering_value(config, monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
     sent = []
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, _: sent.append(event))
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, sent.append)
     original = report()
     notifier.observe(original)
     assert len(notifier.executor.jobs) == 1
@@ -156,7 +156,7 @@ def test_wake_is_bounded_deduplicated_and_keeps_triggering_value(config, monkeyp
 
 def test_disabled_source_discards_pending_wake(config, monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, _: None)
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, lambda event: None)
     notifier.observe(report())
     notifier.observe(report("steady", 0))
     notifier.observe(report(delta=-0.6))
@@ -168,8 +168,8 @@ def test_disabled_source_discards_pending_wake(config, monkeypatch, pico_runtime
 
 def test_wake_can_be_disabled_without_disabling_measurements(config, monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
-    notifier = notifications.SensorNotifier({**pico_runtime.channel_wakes, "temperature": replace(pico_runtime.channel_wakes["temperature"], enabled=False)},
-                                                lambda event, _: pytest.fail("wake was sent"))
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels - {"temperature"},
+                                            lambda event: pytest.fail("wake was sent"))
     notifier.observe(report())
     assert notifier.pending is None and not notifier.executor.jobs
     notifier.close()
@@ -178,7 +178,7 @@ def test_wake_can_be_disabled_without_disabling_measurements(config, monkeypatch
 @pytest.mark.parametrize("pattern", ["initial", "steady", "changing"])
 def test_other_patterns_do_not_start_wake(config, monkeypatch, pattern, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, _: pytest.fail("wake was sent"))
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, lambda event: pytest.fail("wake was sent"))
     notifier.observe(report(pattern, 0))
     assert notifier.pending is None and not notifier.executor.jobs
     notifier.close()
@@ -188,7 +188,7 @@ def test_other_patterns_do_not_start_wake(config, monkeypatch, pattern, pico_run
 def test_all_channels_start_wake(channel, monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
     sent = []
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, _: sent.append(event))
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, sent.append)
     payload = report()
     payload["samples"][0]["channel_id"] = channel
     notifier.observe(payload)
@@ -199,7 +199,7 @@ def test_all_channels_start_wake(channel, monkeypatch, pico_runtime):
 def test_pending_batch_retains_each_channel_and_merges_simultaneous_changes(monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
     sent = []
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, _: sent.append(event))
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, sent.append)
     simultaneous = report()
     humidity = deepcopy(simultaneous["samples"][0])
     humidity["channel_id"] = "humidity"
@@ -220,16 +220,22 @@ def test_pending_batch_retains_each_channel_and_merges_simultaneous_changes(monk
 
 def test_runtime_update_discards_old_pending_and_restarts_episode(monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, "ThreadPoolExecutor", ManualExecutor)
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, _: None)
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, lambda event: None)
     notifier.observe(report())
     notifier.observe(report(delta=-0.6))
-    notifier.configure({**pico_runtime.channel_wakes, "temperature": replace(pico_runtime.channel_wakes["temperature"], enabled=False)}, reset_channels=set())
+    notifier.configure(pico_runtime.wake_channels - {"temperature"}, reset_channels=set())
     assert notifier.pending is None and not notifier.rapid_directions
     notifier.close()
 
 
-def test_sensor_wake_uses_existing_reference_route_and_accepts_noop(config, pico_runtime):
+@pytest.mark.parametrize("batch", [False, True])
+def test_sensor_wake_uses_fixed_timeout_and_preserves_reference(config, batch):
     event = {"client_id": config.client_id, "sensor_source_id": config.sensor_source_id, "samples": report()["samples"]}
+    if batch:
+        co2 = sample(650, channel="co2")
+        co2.update(sample_id="4cd8d4dd-4675-4f46-bbcb-61c4d123351e", occurred_at=event["samples"][0]["occurred_at"])
+        co2["payload"]["change"] = {"pattern": "rapid_change", "previous_value": 500, "delta": 150, "elapsed_seconds": 300}
+        event["samples"].append(co2)
     seen = []
 
     class Api:
@@ -242,14 +248,14 @@ def test_sensor_wake_uses_existing_reference_route_and_accepts_noop(config, pico
                 reference_payload=reference, resolved_at="2026-11-14T10:00:01+09:00")
             assert resolution.content_kind == "text"
             assert json.loads(resolution.text) == event
-            assert kwargs["timeout_seconds"] == pico_runtime.channel_wakes["temperature"].request_timeout_seconds
+            assert kwargs["timeout_seconds"] == 45
             return {"result_kind": "noop"}
 
-    app.notify_sensor_changes(config, Api(), event, timeout_seconds=pico_runtime.channel_wakes["temperature"].request_timeout_seconds)
+    app.notify_sensor_changes(config, Api(), event)
     assert len(seen) == 1 and not seen[0].exists()
 
 
-def test_failed_wake_is_logged_once_and_reference_is_removed(config, caplog, pico_runtime):
+def test_failed_wake_is_logged_once_and_reference_is_removed(config, caplog):
     paths = []
 
     class Api:
@@ -257,7 +263,7 @@ def test_failed_wake_is_logged_once_and_reference_is_removed(config, caplog, pic
             paths.append(Path(payload["reference"]["uri"]))
             raise app.ApiError("private error body", retryable=True)
 
-    app.notify_sensor_changes(config, Api(), report(), timeout_seconds=pico_runtime.channel_wakes["temperature"].request_timeout_seconds)
+    app.notify_sensor_changes(config, Api(), report())
     assert len(paths) == 1 and not paths[0].exists()
     assert "Sensor wake failed" in caplog.text and "private error body" not in caplog.text
 
@@ -347,36 +353,19 @@ def test_editing_one_comparison_window_preserves_other_sensor_history(pico_runti
 def test_new_rapid_episode_wakes_immediately_after_previous_wake_finishes(monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, 'ThreadPoolExecutor', ManualExecutor)
     sent = []
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, timeout: sent.append((event, timeout)))
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, sent.append)
     notifier.observe(report())
     notifier.executor.finish(0)
     notifier.observe(report(delta=-0.6))
     assert len(notifier.executor.jobs) == 2
     notifier.executor.finish(1)
     assert len(sent) == 2
-    assert all(timeout == 15 for _, timeout in sent)
     notifier.close()
-
-
-def test_wake_timeout_is_one_and_half_times_longest_comparison_in_batch(monkeypatch, pico_runtime):
-    monkeypatch.setattr(notifications, 'ThreadPoolExecutor', ManualExecutor)
-    settings = {**pico_runtime.channel_wakes,
-                'temperature': replace(pico_runtime.channel_wakes['temperature'], comparison_interval_seconds=20),
-                'co2': replace(pico_runtime.channel_wakes['co2'], comparison_interval_seconds=300)}
-    payload = report()
-    co2 = deepcopy(payload['samples'][0])
-    co2['channel_id'] = 'co2'
-    payload['samples'].append(co2)
-    sent = []
-    notifier = notifications.SensorNotifier(settings, lambda event, timeout: sent.append((event, timeout)))
-    notifier.observe(payload)
-    notifier.close()
-    assert len(sent) == 1 and sent[0][1] == 450
 
 
 def test_disabling_one_sensor_keeps_other_pending_measurements(monkeypatch, pico_runtime):
     monkeypatch.setattr(notifications, 'ThreadPoolExecutor', ManualExecutor)
-    notifier = notifications.SensorNotifier(pico_runtime.channel_wakes, lambda event, timeout: None)
+    notifier = notifications.SensorNotifier(pico_runtime.wake_channels, lambda event: None)
     first = report()
     second = deepcopy(first['samples'][0])
     second['channel_id'] = 'co2'
@@ -386,8 +375,7 @@ def test_disabling_one_sensor_keeps_other_pending_measurements(monkeypatch, pico
     for reading in next_report['samples']:
         reading['payload']['change']['delta'] = -0.6
     notifier.observe(next_report)
-    updated = {**pico_runtime.channel_wakes,
-               'temperature': replace(pico_runtime.channel_wakes['temperature'], enabled=False)}
+    updated = pico_runtime.wake_channels - {'temperature'}
     notifier.configure(updated, reset_channels=set())
     assert set(notifier.pending['samples']) == {'co2'}
     notifier.close()

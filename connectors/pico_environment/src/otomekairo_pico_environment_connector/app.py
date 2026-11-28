@@ -20,6 +20,9 @@ from .notifications import SensorNotifier
 from .protocol import CHANNELS, PROTOCOL
 
 
+WAKE_REQUEST_TIMEOUT_SECONDS = 45.0
+
+
 class ProtocolError(ValueError):
     pass
 
@@ -155,7 +158,7 @@ def poll_once(config: Config, api: Api, tracker: ChangeTracker, runtime: Runtime
     return payload
 
 
-def notify_sensor_changes(config: Config, api: Api, event: dict[str, Any], *, timeout_seconds: float) -> None:
+def notify_sensor_changes(config: Config, api: Api, event: dict[str, Any]) -> None:
     try:
         # Keep the triggering measurement unchanged while later polls continue.
         with tempfile.TemporaryDirectory(prefix="otomekairo-pico-change-") as directory:
@@ -166,7 +169,7 @@ def notify_sensor_changes(config: Config, api: Api, event: dict[str, Any], *, ti
                                    "client_id": config.client_id},
                 "reference": {"uri": str(path), "label": "Picoの環境センサー急変の測定報告",
                               "reason_summary": ", ".join(sample["channel_id"] for sample in event["samples"]) + ": rapid_change", "content_hint": "text"},
-            }, timeout_seconds=timeout_seconds)
+            }, timeout_seconds=WAKE_REQUEST_TIMEOUT_SECONDS)
             if result.get("result_kind") == "internal_failure":
                 logging.error("Sensor wake returned internal_failure")
             else:
@@ -188,8 +191,7 @@ def run(config: Config, *, once: bool = False) -> int:
             logging.warning("%s; retrying the same server for runtime settings", exc)
             time.sleep(10)
     tracker = ChangeTracker(runtime.change_detection)
-    notifier = SensorNotifier(runtime.channel_wakes, lambda event, timeout: notify_sensor_changes(
-        config, api, event, timeout_seconds=timeout))
+    notifier = SensorNotifier(runtime.wake_channels, lambda event: notify_sensor_changes(config, api, event))
     try:
         next_sample_at = 0.0
         while True:
@@ -198,7 +200,7 @@ def run(config: Config, *, once: bool = False) -> int:
                 updated = api.runtime_config()
                 if updated != runtime:
                     changed = tracker.configure(updated.change_detection)
-                    notifier.configure(updated.channel_wakes, reset_channels=changed)
+                    notifier.configure(updated.wake_channels, reset_channels=changed)
                     runtime = updated
                     next_sample_at = 0.0
                 if not once and started < next_sample_at:

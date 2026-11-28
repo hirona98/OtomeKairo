@@ -214,7 +214,7 @@ def test_channel_usage_filters_reports_and_resets_only_its_history(config):
     disabled = parse_runtime_config(source, config)
     remaining = set(protocol.CHANNELS) - {"temperature"}
     assert tracker.configure(disabled.change_detection) == {"temperature"}
-    assert set(tracker.history) == set(disabled.channel_wakes) == remaining
+    assert set(tracker.history) == disabled.wake_channels == remaining
 
     def disconnected(_):
         raise OSError("USB disconnected")
@@ -330,7 +330,6 @@ def test_new_config_database_is_ready_for_pico_runtime_without_ui_setup(config, 
     source = next(s for s in state['environment_settings']['sensor_sources'] if s['sensor_source_id'] == config.sensor_source_id)
     runtime = parse_runtime_config(source, config)
     assert not runtime.enabled
-    assert set(runtime.channel_wakes) == set(protocol.CHANNELS)
-    assert all(wake.enabled for wake in runtime.channel_wakes.values())
-    assert {key: value.request_timeout_seconds for key, value in runtime.channel_wakes.items()} == {
-        'temperature': 90, 'humidity': 45, 'illuminance': 15, 'co2': 90}
+    assert runtime.wake_channels == protocol.CHANNELS.keys()
+    assert {key: value.comparison_interval_seconds for key, value in runtime.change_detection.channels.items()} == {
+        'temperature': 60, 'humidity': 30, 'illuminance': 10, 'co2': 60}
