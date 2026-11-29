@@ -225,13 +225,21 @@ class ServiceSpontaneousCapabilityPayloadMixin:
                     "invalid_capability_result",
                     "mcp.call_tool result.client_context.observed_persons[].display_name must be a non-empty string.",
                 )
-            if person_ref in seen:
+            external_id = person_ref.removeprefix(prefix)
+            resolved = self.store.resolve_or_create_external_person(
+                source_kind="mcp",
+                source_namespace=mcp_server_id,
+                external_id=external_id,
+                display_name=display_name.strip(),
+            )
+            resolved_ref = resolved["person_ref"]
+            if resolved_ref in seen:
                 continue
-            seen.add(person_ref)
+            seen.add(resolved_ref)
             persons.append(
                 {
-                    "person_ref": person_ref,
-                    "display_name": display_name.strip(),
+                    "person_ref": resolved_ref,
+                    "display_name": resolved["display_name"],
                 }
             )
         return persons

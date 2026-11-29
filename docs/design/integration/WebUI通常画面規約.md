@@ -96,16 +96,16 @@ badge、`.status.processing` / `.status.error` は上記を共有する。
 
 ## チャット入力の対話人物
 
-意味は [../configuration/設定モデル.md](../configuration/設定モデル.md) の呼ばれ方を正とする。
+意味は [../foundation/人物と相互作用.md](../foundation/人物と相互作用.md) と [../api/人物.md](../api/人物.md) を正とする。
 
 - composer に「対話人物」を置く
-- 左は選択専用のプルダウンとする。項目は保存済み `conversation_display_name` の `display_name` と「自由入力」
+- 左は選択専用のプルダウンとする。項目は `GET /ui/api/persons` の全人物（外部アカウントや音声登録状態など判別補助を併記）と「自由入力」
 - 「自由入力」を選んだときだけ、右に人物名の入力欄を出す
-- 送信する `display_name` は、選んだ定義の `display_name`、または自由入力の文字列
+- 登録済み人物を選んで送信する場合は、その人物の `person_ref`、`display_name`、`direct_interaction_ref`（`interaction:direct:<person_ref>`）を使用する
+- 「自由入力」で非空の名前を入力して送信する場合は、`POST /ui/api/persons` で新しい人物を自動登録し、払い出された `person_ref` と `interaction:direct:<person_ref>` で送信する。送信直後からプルダウンと設定画面の「人物・話者」一覧へ新しい人物が表示される
 - 自由入力が空のときは送信しない
-- 選んだ名前、または入力した名前はブラウザに残す。未操作のときは設定で選ばれている定義の `display_name` を表示する
-- 設定の `selected_conversation_display_name_id` は変えない
-- CocoroConsole の直接入力は、設定で選んだ1件の定義を使う
+- 選んだ `person_ref` はブラウザの `localStorage` に残す。未操作または存在しない場合は人物一覧の先頭を選択する
+- 対話人物を切り替えたときは、会話欄をクリアして切り替え先人物の `interaction:direct:<person_ref>` の直近履歴を読み直す（自由入力選択時は空にする）
 
 ## チャット吹き出し
 

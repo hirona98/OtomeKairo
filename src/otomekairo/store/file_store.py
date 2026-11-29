@@ -17,6 +17,7 @@ from otomekairo.store.entity_registry import StoreEntityRegistryMixin
 from otomekairo.store.event_evidence import StoreEventEvidenceMixin
 from otomekairo.store.identifiers import StoreIdentifierMixin
 from otomekairo.store.memory_links import StoreMemoryLinksMixin
+from otomekairo.store.persons import StorePersonsMixin
 from otomekairo.store.relation_index import StoreRelationIndexMixin
 from otomekairo.store.schema import MEMORY_DB_FILE_NAME, StoreSchemaMixin
 from otomekairo.store.vector import StoreVectorMixin
@@ -27,6 +28,7 @@ from otomekairo.store.visual_vector import StoreVisualVectorMixin
 # 保存
 class SQLiteMemoryStore(
     StoreIdentifierMixin,
+    StorePersonsMixin,
     StoreCycleMixin,
     StoreEventEvidenceMixin,
     StoreMemoryLinksMixin,
@@ -1839,99 +1841,6 @@ class FileStore:
     def write_state(self, state: dict) -> None:
         # 委譲
         self.config_store.write_state(state)
-
-    def list_voice_speakers(
-        self,
-        *,
-        registered_only: bool = False,
-        include_embedding: bool = False,
-    ) -> list[dict[str, Any]]:
-        # 話者登録は config.db の専用tableへ委譲する。
-        return self.config_store.list_voice_speakers(
-            registered_only=registered_only,
-            include_embedding=include_embedding,
-        )
-
-    def get_voice_speaker(
-        self,
-        person_ref: str,
-        *,
-        include_embedding: bool = False,
-    ) -> dict[str, Any] | None:
-        return self.config_store.get_voice_speaker(
-            person_ref,
-            include_embedding=include_embedding,
-        )
-
-    def replace_voice_speaker_registration(
-        self,
-        *,
-        person_ref: str,
-        conversation_display_name_id: str,
-        embedding: list[float],
-        model_id: str,
-    ) -> dict[str, Any]:
-        return self.config_store.replace_voice_speaker_registration(
-            person_ref=person_ref,
-            conversation_display_name_id=conversation_display_name_id,
-            embedding=embedding,
-            model_id=model_id,
-        )
-
-    def assign_voice_speaker_conversation_display_name(
-        self,
-        *,
-        person_ref: str,
-        conversation_display_name_id: str,
-    ) -> dict[str, Any] | None:
-        return self.config_store.assign_voice_speaker_conversation_display_name(
-            person_ref=person_ref,
-            conversation_display_name_id=conversation_display_name_id,
-        )
-
-    def list_conversation_display_names(self) -> list[dict[str, Any]]:
-        return self.config_store.list_conversation_display_names()
-
-    def get_conversation_display_name(
-        self,
-        conversation_display_name_id: str,
-    ) -> dict[str, Any] | None:
-        return self.config_store.get_conversation_display_name(
-            conversation_display_name_id
-        )
-
-    def create_conversation_display_name(
-        self,
-        *,
-        conversation_display_name_id: str,
-        display_name: str,
-    ) -> dict[str, Any]:
-        return self.config_store.create_conversation_display_name(
-            conversation_display_name_id=conversation_display_name_id,
-            display_name=display_name,
-        )
-
-    def update_conversation_display_name(
-        self,
-        *,
-        conversation_display_name_id: str,
-        display_name: str,
-    ) -> dict[str, Any] | None:
-        return self.config_store.update_conversation_display_name(
-            conversation_display_name_id=conversation_display_name_id,
-            display_name=display_name,
-        )
-
-    def delete_conversation_display_name(
-        self,
-        conversation_display_name_id: str,
-    ) -> dict[str, Any] | None:
-        return self.config_store.delete_conversation_display_name(
-            conversation_display_name_id
-        )
-
-    def unregister_voice_speaker(self, person_ref: str) -> dict[str, Any] | None:
-        return self.config_store.unregister_voice_speaker(person_ref)
 
     def __getattr__(self, name: str) -> Any:
         # 委譲

@@ -174,7 +174,7 @@
           <option value="avatar" selected>アバター・TTS</option>
         </optgroup>
         <optgroup label="会話">
-          <option value="conversation">呼ばれ方・話者</option>
+          <option value="conversation">人物・話者</option>
           <option value="audio">音声認識・出力</option>
         </optgroup>
         <optgroup label="人格と記憶">
@@ -205,7 +205,7 @@
         <div class="settings-navigation-category">表現</div>
         <button type="button" class="settings-nav-button active" data-tab="avatar">アバター・TTS</button>
         <div class="settings-navigation-category">会話</div>
-        <button type="button" class="settings-nav-button" data-tab="conversation">呼ばれ方・話者</button>
+        <button type="button" class="settings-nav-button" data-tab="conversation">人物・話者</button>
         <button type="button" class="settings-nav-button" data-tab="audio">音声認識・出力</button>
         <div class="settings-navigation-category">人格と記憶</div>
         <button type="button" class="settings-nav-button" data-tab="persona">人格設定</button>
@@ -511,18 +511,22 @@
 
           <section class="tab-page" data-page="conversation">
             <div class="selector-row">
-              <select id="settings-conversation-display-name-select"></select>
-              <button type="button" id="add-conversation-display-name">追加</button>
-              <button type="button" id="update-conversation-display-name">変更</button>
-              <button type="button" class="danger-button" id="delete-conversation-display-name">削除</button>
+              <select id="settings-person-select"></select>
+              <button type="button" id="add-person">追加</button>
+              <button type="button" id="update-person">変更</button>
+              <button type="button" class="danger-button" id="delete-person">削除</button>
             </div>
             <hr class="settings-separator">
             <div class="setting-row">
-              <label for="conversation-display-name-edit">記憶に使う名前:</label>
+              <label for="person-display-name-edit">記憶に使う名前:</label>
               <div class="console-control-with-hint">
-                <input id="conversation-display-name-edit" class="field-width-medium">
-                <span class="field-hint">対話した人物をこの名前で記憶します。チャット画面では一覧から選ぶか、自由入力できます。</span>
+                <input id="person-display-name-edit" class="field-width-medium">
+                <span class="field-hint">対話した人物をこの名前で記憶します。チャット画面で新しい名前を自由入力すると自動的に人物として登録されます。</span>
               </div>
+            </div>
+            <div class="setting-row" id="person-external-identities-row" hidden>
+              <label for="person-external-identities">外部アカウント:</label>
+              <input id="person-external-identities" class="field-width-long" disabled>
             </div>
             <fieldset class="settings-group">
               <legend>話者識別</legend>
@@ -557,6 +561,29 @@
                   </div>
                 </div>
                 <p class="field-hint field-hint-indent">識別メータは発話処理完了後に3秒間表示します。しきい値超過と最終受理は別判定です。</p>
+              </div>
+            </fieldset>
+            <fieldset class="settings-group">
+              <legend>人物の統合</legend>
+              <div class="settings-list">
+                <div class="setting-row">
+                  <label for="person-merge-source-select">統合元（消える側）:</label>
+                  <select id="person-merge-source-select" class="field-width-medium"></select>
+                </div>
+                <div class="setting-row" id="person-merge-voice-row" hidden>
+                  <label for="person-merge-voice-resolution">残す声紋:</label>
+                  <select id="person-merge-voice-resolution" class="field-width-medium">
+                    <option value="keep_target">選択中の人物の声紋を残す</option>
+                    <option value="keep_source">統合元の人物の声紋を残す</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <label>統合実行:</label>
+                  <div class="inline-control-row">
+                    <button type="button" class="danger-button" id="merge-person">選択中の人物へ統合</button>
+                  </div>
+                </div>
+                <p class="field-hint field-hint-indent">誤って別人物に分かれた記憶・会話履歴・外部アカウント・声紋を、上で選択中の人物へまとめます。統合元は一覧から削除され、元に戻せません。</p>
               </div>
             </fieldset>
           </section>

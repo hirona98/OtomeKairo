@@ -63,12 +63,7 @@ class ConfigStoreTests(unittest.TestCase):
             state["avatars"]["avatar:default"]["tts"]["aivis_cloud_config"][
                 "api_key"
             ] = "tts-secret"
-            display_name_id = "conversation_display_name:tanaka"
-            store.create_conversation_display_name(
-                conversation_display_name_id=display_name_id,
-                display_name="田中さん",
-            )
-            state["selected_conversation_display_name_id"] = display_name_id
+            person = store.create_person(display_name="田中さん")
             state["console_client_settings"] = {
                 "console-main": {
                     "last_connected_at": "2026-07-27T12:00:00+09:00",
@@ -115,13 +110,7 @@ class ConfigStoreTests(unittest.TestCase):
                 "tts-secret",
             )
             self.assertEqual(
-                reloaded_state["selected_conversation_display_name_id"],
-                display_name_id,
-            )
-            self.assertEqual(
-                reloaded_state["conversation_display_names"][display_name_id][
-                    "display_name"
-                ],
+                reloaded_store.get_person(person["person_ref"])["display_name"],
                 "田中さん",
             )
             self.assertEqual(
@@ -147,15 +136,19 @@ def test_config_read_keeps_selection_and_definitions_in_one_snapshot(tmp_path, m
         after[collection][replacement] = {**definition, id_key: replacement}
         after[selected] = replacement
 
-    original = reader._read_conversation_display_names
+    original = reader._read_payload_table
+    updated = False
 
-    def update_between_selection_and_definitions(conn):
+    def update_between_selection_and_definitions(conn, table_name, id_column):
+        nonlocal updated
         # 別接続の更新を確定させても、進行中の読み取りは元の全体を保つ。
-        writer.write_state(after)
-        return original(conn)
+        if not updated:
+            updated = True
+            writer.write_state(after)
+        return original(conn, table_name, id_column)
 
     with monkeypatch.context() as patch:
-        patch.setattr(reader, "_read_conversation_display_names", update_between_selection_and_definitions)
+        patch.setattr(reader, "_read_payload_table", update_between_selection_and_definitions)
         assert reader.read_state() == before
     assert reader.read_state() == after
 

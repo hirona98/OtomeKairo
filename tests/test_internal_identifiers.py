@@ -13,11 +13,13 @@ def number(identifier):
 
 def test_sequence_is_shared_across_kinds_and_survives_reopening(tmp_path):
     store = SQLiteMemoryStore(tmp_path)
+    # 初期化時の既定人物が person:1 を使うため、後続採番は 2 から始まる。
+    assert [person["person_ref"] for person in store.list_persons()] == ["person:1"]
     cycle = store.allocate_id("cycle")
     event = store.allocate_id("event")
     reopened = SQLiteMemoryStore(tmp_path)
     episode = reopened.allocate_id("episode")
-    assert [cycle, event, episode] == ["cycle:1", "event:2", "episode:3"]
+    assert [cycle, event, episode] == ["cycle:2", "event:3", "episode:4"]
 
 
 def test_concurrent_stores_allocate_distinct_numbers(tmp_path):
@@ -28,7 +30,7 @@ def test_concurrent_stores_allocate_distinct_numbers(tmp_path):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         identifiers = [identifier for batch in pool.map(allocate, stores) for identifier in batch]
-    assert {number(identifier) for identifier in identifiers} == set(range(1, 49))
+    assert {number(identifier) for identifier in identifiers} == set(range(2, 50))
 
 
 def test_reserved_id_is_not_reused_when_the_record_write_fails(tmp_path):
@@ -47,7 +49,7 @@ def test_resolved_identity_is_stable_and_rejects_different_source_data(tmp_path)
     assert reopened.resolve_internal_id("observation", scope="", key="source/channel/sample", fingerprint="one") == first
     with pytest.raises(InternalIdentityConflictError):
         reopened.resolve_internal_id("observation", scope="", key="source/channel/sample", fingerprint="two")
-    assert reopened.allocate_id("event") == "event:2"
+    assert reopened.allocate_id("event") == "event:3"
 
 
 def test_deleting_a_memory_set_does_not_recycle_its_ids(tmp_path):

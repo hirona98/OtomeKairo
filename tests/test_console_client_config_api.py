@@ -198,36 +198,16 @@ class ConsoleClientConfigApiTests(unittest.TestCase):
             ["avatar:default"],
         )
 
-    def test_conversation_display_name_definition_is_selected_by_id(self) -> None:
+    def test_legacy_selected_conversation_display_name_id_is_rejected(self) -> None:
         service = DummyService()
 
-        definition = {
-            "conversation_display_name_id": "conversation_display_name:tanaka",
-            "display_name": "田中さん",
-        }
-        service.store.state["conversation_display_names"][
-            definition["conversation_display_name_id"]
-        ] = definition
+        with self.assertRaises(ServiceError) as raised:
+            service.patch_current(
+                "token",
+                {"selected_conversation_display_name_id": "conversation_display_name:tanaka"},
+            )
 
-        response = service.patch_current(
-            "token",
-            {
-                "selected_conversation_display_name_id": definition[
-                    "conversation_display_name_id"
-                ]
-            },
-        )
-
-        self.assertEqual(
-            response["settings_snapshot"]["selected_conversation_display_name_id"],
-            definition["conversation_display_name_id"],
-        )
-        self.assertEqual(
-            service.get_editor_state("token")["current"][
-                "selected_conversation_display_name_id"
-            ],
-            definition["conversation_display_name_id"],
-        )
+        self.assertEqual(raised.exception.error_code, "unsupported_current_config_fields")
 
 
 if __name__ == "__main__":

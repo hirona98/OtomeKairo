@@ -5,12 +5,14 @@ from contextlib import contextmanager
 
 import sqlite_vec
 
+from otomekairo.defaults import DEFAULT_INITIAL_PERSON_DISPLAY_NAME
+from otomekairo.memory.utils import now_iso
 from otomekairo.service.common import debug_log
 
 
 # 定数
 MEMORY_DB_FILE_NAME = "memory.db"
-CURRENT_MEMORY_DB_VERSION = 18
+CURRENT_MEMORY_DB_VERSION = 19
 SUPPORTED_MEMORY_DB_VERSIONS = {0, CURRENT_MEMORY_DB_VERSION}
 
 
@@ -34,6 +36,7 @@ class StoreSchemaMixin:
                     self._apply_current_schema(conn)
                     if version == 0:
                         conn.execute("INSERT INTO internal_id_sequence(id, last_value) VALUES (1, 0)")
+                        self._seed_initial_person(conn)
                     elif conn.execute("SELECT 1 FROM internal_id_sequence WHERE id = 1").fetchone() is None:
                         raise RuntimeError("Internal ID sequence is missing.")
                     if version != CURRENT_MEMORY_DB_VERSION:
@@ -43,6 +46,27 @@ class StoreSchemaMixin:
                         debug_log("Store", f"memory_db schema ready user_version={version}")
             finally:
                 conn.close()
+
+    def _seed_initial_person(self, conn: sqlite3.Connection) -> None:
+        # 新規 memory.db は既定表示名の初期人物を1件持つ。特別区分は持たず他人物と同等に扱う。
+        person_ref = self._allocate_id(conn, "person")
+        timestamp = now_iso()
+        conn.execute(
+            """
+            INSERT INTO persons (
+                person_ref,
+                display_name,
+                voice_registration_status,
+                voice_embedding,
+                voice_model_id,
+                voice_registered_at,
+                created_at,
+                updated_at
+            )
+            VALUES (?, ?, 'unregistered', NULL, NULL, NULL, ?, ?)
+            """,
+            (person_ref, DEFAULT_INITIAL_PERSON_DISPLAY_NAME, timestamp, timestamp),
+        )
 
     def _open_memory_db(
         self,
@@ -115,6 +139,48 @@ class StoreSchemaMixin:
 
             CREATE INDEX IF NOT EXISTS idx_internal_identities_scope
             ON internal_identities(scope);
+
+            CREATE TABLE IF NOT EXISTS persons (
+                person_ref TEXT PRIMARY KEY,
+                display_name TEXT NOT NULL CHECK (length(trim(display_name)) > 0),
+                voice_registration_status TEXT NOT NULL
+                    CHECK (voice_registration_status IN ('registered', 'unregistered')),
+                voice_embedding BLOB,
+                voice_model_id TEXT,
+                voice_registered_at TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                CHECK (
+                    (
+                        voice_registration_status = 'registered'
+                        AND voice_embedding IS NOT NULL
+                        AND voice_model_id IS NOT NULL
+                        AND voice_registered_at IS NOT NULL
+                    )
+                    OR
+                    (
+                        voice_registration_status = 'unregistered'
+                        AND voice_embedding IS NULL
+                        AND voice_model_id IS NULL
+                        AND voice_registered_at IS NULL
+                    )
+                )
+            );
+
+            CREATE TABLE IF NOT EXISTS person_external_identities (
+                source_kind TEXT NOT NULL,
+                source_namespace TEXT NOT NULL,
+                external_id TEXT NOT NULL,
+                person_ref TEXT NOT NULL,
+                external_display_name TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (source_kind, source_namespace, external_id),
+                FOREIGN KEY (person_ref) REFERENCES persons(person_ref) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_person_external_identities_person_ref
+            ON person_external_identities(person_ref);
 
             CREATE TABLE IF NOT EXISTS events (
                 event_id TEXT PRIMARY KEY,

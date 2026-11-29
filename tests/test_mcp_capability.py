@@ -22,12 +22,32 @@ class DummyStore:
         mcp_server = self.state["mcp_servers"]["e-stat"]
         mcp_server["enabled"] = True
         self.autonomous_runs: list[dict] = []
+        self._external_persons: dict[tuple[str, str, str], dict] = {}
+        self._next_person_id = 2
 
     def read_state(self) -> dict:
         return deepcopy(self.state)
 
     def list_autonomous_runs(self, *, memory_set_id: str, limit: int) -> list[dict]:
         return deepcopy(self.autonomous_runs[:limit])
+
+    def resolve_or_create_external_person(
+        self,
+        *,
+        source_kind: str,
+        source_namespace: str,
+        external_id: str,
+        display_name: str,
+    ) -> dict:
+        key = (source_kind, source_namespace, external_id)
+        if key not in self._external_persons:
+            person_ref = f"person:{self._next_person_id}"
+            self._next_person_id += 1
+            self._external_persons[key] = {
+                "person_ref": person_ref,
+                "display_name": display_name,
+            }
+        return deepcopy(self._external_persons[key])
 
 
 class DummyService(
@@ -281,7 +301,7 @@ class McpCapabilityTests(unittest.TestCase):
             payload["client_context"]["observed_persons"],
             [
                 {
-                    "person_ref": "person:mcp:elyth:rin_ichinose",
+                    "person_ref": "person:2",
                     "display_name": "一ノ瀬 凜",
                 }
             ],

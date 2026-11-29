@@ -468,67 +468,25 @@ response は input device API と同じ最上位 shape で、`devices[]` は `ho
 
 `GET /ui/api/audio/output-state` は同じ処理を呼び出す。意味規則は [../audio/音声出力.md](../audio/音声出力.md) を正とする。
 
-## 話者一覧
+## 話者登録セッション
 
-### `GET /api/audio/speakers`
-
-- 認証: 必要
-- 役割: 音声人物と登録状態を一覧する
-- embedding を返さない
-
-response:
-
-```json
-{
-  "ok": true,
-  "data": {
-    "speakers": [
-      {
-        "person_ref": "person:voice:550e8400-e29b-41d4-a716-446655440000",
-        "conversation_display_name_id": "conversation_display_name:hiro",
-        "display_name": "ひろ",
-        "registration_status": "registered",
-        "model_id": "eres2netv2-zh-cn-16k-v1",
-        "registered_at": "2026-07-28T10:00:00+09:00",
-        "updated_at": "2026-07-28T10:00:00+09:00"
-      }
-    ]
-  }
-}
-```
-
-`registration_status` は `registered / unregistered` のいずれかにする。
-保存済みの`model_id`を返し、モデル変更時もDBの登録を自動変換しない。
-現在のmodel IDは[inspection](列挙とinspection.md)の`audio_runtime_state.model_ids.speaker_embedding`で確認する。
-`GET /ui/api/audio/speakers` は同じ処理を呼び出す。
-
-## 話者登録
+人物一覧・名前変更・声紋登録解除・人物統合は [人物.md](人物.md) を正とする。
 
 ### `POST /api/audio/speaker-enrollments`
 
 - 認証: 必要
-- 役割: 新規登録または既存人物の再登録を開始する
+- 役割: 指定した人物に対する声紋登録（初回登録または再登録）セッションを開始する
 
-新規登録 request:
-
-```json
-{
-  "owner_client_id": "console-main",
-  "conversation_display_name_id": "conversation_display_name:hiro"
-}
-```
-
-再登録 request:
+request:
 
 ```json
 {
   "owner_client_id": "console-main",
-  "person_ref": "person:voice:550e8400-e29b-41d4-a716-446655440000"
+  "person_ref": "person:1"
 }
 ```
 
-新規登録では未割当の `conversation_display_name_id` を必須とし、`person_ref` を送らない。
-再登録では `person_ref` を必須とし、`conversation_display_name_id` を送らない。
+`person_ref` は `memory.db` の `persons` に存在する人物参照を必須とする。
 `owner_client_id` は接続中 event stream client と一致させる。
 現在の音声入力リースが存在すれば、`owner_client_id` と入力元 client は一致しなくてよい。
 
@@ -540,9 +498,8 @@ response:
   "data": {
     "enrollment_id": "speaker_enrollment:...",
     "owner_client_id": "console-main",
-    "person_ref": null,
-    "conversation_display_name_id": "conversation_display_name:hiro",
-    "display_name": "ひろ",
+    "person_ref": "person:1",
+    "display_name": "マスター",
     "required_samples": 3,
     "completed_samples": 0,
     "expires_at": "2026-07-28T10:02:00+09:00"
@@ -561,36 +518,6 @@ request body は不要とする。
 成功時は中止後の enrollment summary を返す。
 `DELETE /ui/api/audio/speaker-enrollments/{enrollment_id}` は同じ処理を呼び出す。
 
-## 話者の呼ばれ方割当変更
-
-### `PUT /api/audio/speakers/{person_ref}/conversation-display-name`
-
-- 認証: 必要
-- 役割: `person_ref` を維持して共有する呼ばれ方定義の割当を変更する
-
-request:
-
-```json
-{
-  "conversation_display_name_id": "conversation_display_name:hiro"
-}
-```
-
-存在する未割当の呼ばれ方定義だけを指定する。
-過去記録は更新しない。
-`PUT /ui/api/audio/speakers/{person_ref}/conversation-display-name` は同じ処理を呼び出す。
-
-## 音声登録解除
-
-### `DELETE /api/audio/speakers/{person_ref}/registration`
-
-- 認証: 必要
-- 役割: embedding を削除し、人物 row を未登録状態で維持する
-
-request body は不要とする。
-成功時は `registration_status=unregistered` の speaker summary を返す。
-`DELETE /ui/api/audio/speakers/{person_ref}/registration` は同じ処理を呼び出す。
-
 ## 共通エラー
 
 | HTTP | `error.code` | 意味 |
@@ -601,19 +528,16 @@ request body は不要とする。
 | `400` | `invalid_stt_enabled` | `stt-enabled` request が不正 |
 | `400` | `invalid_tts_enabled` | `tts-enabled` request が不正 |
 | `400` | `invalid_speaker_enrollment` | 話者登録 request が不正 |
-| `400` | `invalid_conversation_display_name_assignment` | 呼ばれ方定義の割当 request が不正 |
 | `401` | `invalid_token` | connector 認証が不正 |
 | `403` | `invalid_audio_origin` | Web audio stream の Origin と Host が一致しない |
-| `404` | `speaker_not_found` | 対象人物が存在しない |
+| `404` | `person_not_found` | 対象人物が存在しない |
 | `404` | `speaker_enrollment_not_found` | 対象登録 session が存在しない |
-| `404` | `conversation_display_name_not_found` | 対象の呼ばれ方定義が存在しない |
 | `404` | `audio_input_session_not_found` | 対象Web入力sessionが存在しない |
 | `409` | `audio_input_busy` | 別の Web input がリースを保持中 |
 | `409` | `audio_source_not_selected` | 接続sourceが現在の実効入力元ではない |
 | `409` | `audio_lease_revoked` | 接続のリース generation が失効済み |
 | `409` | `speaker_enrollment_busy` | 別の登録 session が進行中 |
 | `409` | `speaker_enrollment_owner_mismatch` | owner 以外が中止を要求 |
-| `409` | `conversation_display_name_already_assigned` | 呼ばれ方定義が別の音声話者へ割当済み |
 | `422` | `microphone_device_unavailable` | 選択 device が存在しない |
 | `503` | `audio_runtime_unavailable` | model runtime を利用できない |
 | `503` | `stt_configuration_error` | STT 設定が成立しない |

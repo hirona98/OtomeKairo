@@ -4,6 +4,7 @@ import sqlite3
 
 
 INTERNAL_ID_KINDS = frozenset({
+    "person",
     "event", "cycle", "episode", "episode_series", "memory_unit", "memory_link", "revision", "correction",
     "episode_affect", "mood_state", "affect_state", "world_state", "activity", "drive",
     "ongoing_action", "autonomous_run", "reflection_run", "visual_observation", "observation",

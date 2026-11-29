@@ -188,15 +188,17 @@ class AudioModelRuntime:
             raise AudioModelError("Speaker probe embedding dimension is invalid.")
         scored: list[tuple[float, str]] = []
         for speaker in speakers:
+            voice_registration = speaker.get("voice_registration")
+            if (
+                not isinstance(voice_registration, dict)
+                or voice_registration.get("status") != "registered"
+                or voice_registration.get("model_id") != self.speaker_model_id
+            ):
+                continue
             registered = self._np.asarray(
                 speaker.get("embedding"),
                 dtype=self._np.float32,
             )
-            if (
-                speaker.get("registration_status") != "registered"
-                or speaker.get("model_id") != self.speaker_model_id
-            ):
-                continue
             if registered.shape != (SPEAKER_EMBEDDING_DIMENSION,) or not self._np.isfinite(registered).all():
                 raise AudioModelError("Registered speaker embedding is invalid.")
             scored.append(

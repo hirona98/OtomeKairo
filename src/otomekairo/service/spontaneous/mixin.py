@@ -44,6 +44,8 @@ class ServiceSpontaneousMixin(
             required=False,
             require_speaker=False,
         )
+        if interaction_context is not None:
+            interaction_context = self._resolve_interaction_persons(interaction_context)
 
         # 実行
         return self._execute_wake_cycle(

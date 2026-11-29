@@ -26,6 +26,7 @@ from otomekairo.service.environment import ServiceEnvironmentMixin
 from otomekairo.observations import EnvironmentRuntime, validate_environment_config
 from otomekairo.service.memory import ServiceMemoryMixin
 from otomekairo.service.input.mixin import ServiceInputMixin
+from otomekairo.service.persons import ServicePersonsMixin
 from otomekairo.service.speech_output import ServiceSpeechOutputMixin
 from otomekairo.service.spontaneous.mixin import ServiceSpontaneousMixin
 from otomekairo.service.visual_daily import ServiceVisualDailyMixin
@@ -37,6 +38,7 @@ from otomekairo.tts import TtsRuntime
 class OtomeKairoService(
     ServiceEnvironmentMixin,
     ServiceAgentSkillsMixin,
+    ServicePersonsMixin,
     ServiceSpeechOutputMixin,
     ServiceAudioMixin,
     ServiceCapabilityMixin,

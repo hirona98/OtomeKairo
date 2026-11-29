@@ -100,10 +100,6 @@ class ServiceAudioMixin:
         self._require_token(token)
         return self._audio_runtime.stop_web_input_session(input_session_id)
 
-    def list_audio_speakers(self, token: str | None) -> dict[str, Any]:
-        self._require_token(token)
-        return self._audio_runtime.list_speakers()
-
     def start_audio_speaker_enrollment(
         self,
         token: str | None,
@@ -122,23 +118,3 @@ class ServiceAudioMixin:
             enrollment_id,
             owner_client_id=None,
         )
-
-    def assign_audio_speaker_conversation_display_name(
-        self,
-        token: str | None,
-        person_ref: str,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        self._require_token(token)
-        return self._audio_runtime.assign_speaker_conversation_display_name(
-            person_ref,
-            payload,
-        )
-
-    def unregister_audio_speaker(
-        self,
-        token: str | None,
-        person_ref: str,
-    ) -> dict[str, Any]:
-        self._require_token(token)
-        return self._audio_runtime.unregister_speaker(person_ref)

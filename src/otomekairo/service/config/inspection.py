@@ -293,21 +293,24 @@ class ServiceConfigInspectionMixin:
             for item in states
         ]
         refs = list(dict.fromkeys(ref for target in targets for ref in target))
-        # 人物の呼び名には入力元が渡した名前を使う。
-        names = {
-            item["entity_ref"]: item["display_name"]
-            for item in self.store.get_entity_registry_records(
-                memory_set_id=memory_set_id,
-                entity_refs=[ref for ref in refs if not ref.startswith("person:voice:")],
-            )
-            if not item["entity_ref"].startswith("person:")
-            or {"interaction_api", "mcp_observed_person"}.intersection(item["payload"]["source_kinds"])
-        }
-        for ref in refs:
-            if ref.startswith("person:voice:"):
-                speaker = self.store.get_voice_speaker(ref)
-                if speaker is not None:
-                    names[ref] = speaker["display_name"]
+        # 人物の呼び名は memory.db の persons を正本とし、非人物対象は entity_registry を使う。
+        person_refs = [ref for ref in refs if ref.startswith("person:")]
+        non_person_refs = [ref for ref in refs if not ref.startswith("person:")]
+        names: dict[str, str] = {}
+        for person_ref, person in self.store.get_persons(person_refs).items():
+            names[person_ref] = person["display_name"]
+        for item in self.store.get_entity_registry_records(
+            memory_set_id=memory_set_id,
+            entity_refs=[*non_person_refs, *[ref for ref in person_refs if ref not in names]],
+        ):
+            entity_ref = item["entity_ref"]
+            if entity_ref in names:
+                continue
+            if not entity_ref.startswith("person:") or {
+                "interaction_api",
+                "mcp_observed_person",
+            }.intersection(item["payload"]["source_kinds"]):
+                names[entity_ref] = item["display_name"]
 
         return [
             {

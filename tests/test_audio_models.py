@@ -14,7 +14,7 @@ from otomekairo.audio.models import (
     SPEAKER_EMBEDDING_DIMENSION,
     SileroVadSession,
 )
-from otomekairo.store.config import ConfigStore
+from otomekairo.store.file_store import SQLiteMemoryStore
 
 
 class SileroVadSessionTests(unittest.TestCase):
@@ -114,16 +114,20 @@ class BundledSpeakerModelTests(unittest.TestCase):
     def test_old_model_registration_is_excluded_from_identification(self) -> None:
         probe = [1.0] + [0.0] * (SPEAKER_EMBEDDING_DIMENSION - 1)
         old = {
-            "person_ref": "person:voice:old",
-            "registration_status": "registered",
-            "model_id": "wespeaker-resnet34-voxceleb-v1",
+            "person_ref": "person:2",
+            "voice_registration": {
+                "status": "registered",
+                "model_id": "wespeaker-resnet34-voxceleb-v1",
+            },
             "embedding": [1.0] + [0.0] * 255,
         }
         self.assertFalse(self.runtime.identify_speaker(probe, [old], threshold=0.4).accepted)
         current = {
-            **old,
-            "person_ref": "person:voice:current",
-            "model_id": self.runtime.speaker_model_id,
+            "person_ref": "person:3",
+            "voice_registration": {
+                "status": "registered",
+                "model_id": self.runtime.speaker_model_id,
+            },
             "embedding": probe,
         }
         result = self.runtime.identify_speaker(probe, [old, current], threshold=0.4)
@@ -133,9 +137,11 @@ class BundledSpeakerModelTests(unittest.TestCase):
     def test_malformed_current_registration_fails_explicitly(self) -> None:
         probe = [1.0] + [0.0] * (SPEAKER_EMBEDDING_DIMENSION - 1)
         speaker = {
-            "person_ref": "person:voice:test",
-            "registration_status": "registered",
-            "model_id": self.runtime.speaker_model_id,
+            "person_ref": "person:2",
+            "voice_registration": {
+                "status": "registered",
+                "model_id": self.runtime.speaker_model_id,
+            },
             "embedding": [0.0] * 256,
         }
         with self.assertRaises(AudioModelError):
@@ -156,31 +162,28 @@ class BundledSpeakerModelTests(unittest.TestCase):
         embedding = self.runtime.extract_speaker_embedding(pcm)
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
-            store = ConfigStore(root)
-            store.create_conversation_display_name(
-                conversation_display_name_id="name:test", display_name="テスト",
-            )
-            registration = {
-                "person_ref": "person:voice:test",
-                "conversation_display_name_id": "name:test",
-            }
-            store.replace_voice_speaker_registration(
-                **registration,
+            store = SQLiteMemoryStore(root)
+            person = store.create_person(display_name="テスト")
+            person_ref = person["person_ref"]
+            store.replace_person_voice_registration(
+                person_ref=person_ref,
                 embedding=[1.0] + [0.0] * 255,
                 model_id="wespeaker-resnet34-voxceleb-v1",
             )
-            store.replace_voice_speaker_registration(
-                **registration, embedding=embedding, model_id=self.runtime.speaker_model_id,
+            store.replace_person_voice_registration(
+                person_ref=person_ref,
+                embedding=embedding,
+                model_id=self.runtime.speaker_model_id,
             )
-            speakers = ConfigStore(root).list_voice_speakers(
+            persons = SQLiteMemoryStore(root).list_persons(
                 registered_only=True, include_embedding=True,
             )
-            self.assertEqual(len(speakers), 1)
-            self.assertEqual(speakers[0]["person_ref"], registration["person_ref"])
-            self.assertEqual(len(speakers[0]["embedding"]), 192)
+            self.assertEqual(len(persons), 1)
+            self.assertEqual(persons[0]["person_ref"], person_ref)
+            self.assertEqual(len(persons[0]["embedding"]), 192)
             restarted = AudioModelRuntime()
             result = restarted.identify_speaker(
-                restarted.extract_speaker_embedding(pcm), speakers, threshold=0.6,
+                restarted.extract_speaker_embedding(pcm), persons, threshold=0.6,
             )
             self.assertTrue(result.accepted)
-            self.assertEqual(result.person_ref, registration["person_ref"])
+            self.assertEqual(result.person_ref, person_ref)

@@ -92,137 +92,10 @@ class ServiceConfigResourcesMixin:
         # 応答
         return {
             "settings_snapshot": self._build_settings_snapshot(state),
-            "conversation_display_names": [
-                deepcopy(value)
-                for value in state["conversation_display_names"].values()
-            ],
             "selected_persona": deepcopy(state["personas"][state["selected_persona_id"]]),
             "selected_memory_set": self._public_memory_set(state["memory_sets"][state["selected_memory_set_id"]]),
             "selected_model_preset": self._public_model_preset(selected_preset),
         }
-
-    def list_conversation_display_names(self, token: str | None) -> dict[str, Any]:
-        self._require_token(token)
-        return {
-            "conversation_display_names": self.store.list_conversation_display_names()
-        }
-
-    @serialize_config_update
-    def create_conversation_display_name(
-        self,
-        token: str | None,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        self._require_token(token)
-        display_name = self._conversation_display_name_from_payload(payload)
-        try:
-            return self.store.create_conversation_display_name(
-                conversation_display_name_id=f"conversation_display_name:{uuid.uuid4()}",
-                display_name=display_name,
-            )
-        except ValueError as exc:
-            if str(exc) == "duplicate_conversation_display_name":
-                raise ServiceError(
-                    409,
-                    "duplicate_conversation_display_name",
-                    "The conversation display name already exists.",
-                ) from exc
-            raise
-
-    @serialize_config_update
-    def update_conversation_display_name(
-        self,
-        token: str | None,
-        conversation_display_name_id: str,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        self._require_token(token)
-        display_name = self._conversation_display_name_from_payload(payload)
-        try:
-            definition = self.store.update_conversation_display_name(
-                conversation_display_name_id=conversation_display_name_id,
-                display_name=display_name,
-            )
-        except ValueError as exc:
-            if str(exc) == "duplicate_conversation_display_name":
-                raise ServiceError(
-                    409,
-                    "duplicate_conversation_display_name",
-                    "The conversation display name already exists.",
-                ) from exc
-            raise
-        if definition is None:
-            raise ServiceError(
-                404,
-                "conversation_display_name_not_found",
-                "The conversation display name does not exist.",
-            )
-        return definition
-
-    @serialize_config_update
-    def delete_conversation_display_name(
-        self,
-        token: str | None,
-        conversation_display_name_id: str,
-    ) -> dict[str, Any]:
-        # 呼ばれ方は常に1件以上を保つ。会話入力の選択中なら残りの1件へ付け替える。
-        state = self._require_token(token)
-        definitions = state["conversation_display_names"]
-        if conversation_display_name_id not in definitions:
-            raise ServiceError(
-                404,
-                "conversation_display_name_not_found",
-                "The conversation display name does not exist.",
-            )
-        if len(definitions) <= 1:
-            raise ServiceError(
-                409,
-                "conversation_display_name_in_use",
-                "The last conversation display name cannot be deleted.",
-            )
-        if state["selected_conversation_display_name_id"] == conversation_display_name_id:
-            replacement_id = next(
-                entry_id
-                for entry_id in definitions
-                if entry_id != conversation_display_name_id
-            )
-            state["selected_conversation_display_name_id"] = replacement_id
-            self.store.write_state(state)
-        try:
-            definition = self.store.delete_conversation_display_name(
-                conversation_display_name_id
-            )
-        except ValueError as exc:
-            if str(exc) == "conversation_display_name_in_use":
-                raise ServiceError(
-                    409,
-                    "conversation_display_name_in_use",
-                    "The conversation display name is in use.",
-                ) from exc
-            raise
-        if definition is None:
-            raise ServiceError(
-                404,
-                "conversation_display_name_not_found",
-                "The conversation display name does not exist.",
-            )
-        return definition
-
-    def _conversation_display_name_from_payload(self, payload: dict[str, Any]) -> str:
-        if not isinstance(payload, dict) or set(payload) != {"display_name"}:
-            raise ServiceError(
-                400,
-                "invalid_conversation_display_name",
-                "display_name is required.",
-            )
-        display_name = payload.get("display_name")
-        if not isinstance(display_name, str) or not display_name.strip():
-            raise ServiceError(
-                400,
-                "invalid_conversation_display_name",
-                "display_name must be a non-empty string.",
-            )
-        return display_name.strip()
 
     def get_editor_state(self, token: str | None) -> dict[str, Any]:
         # 認可
@@ -594,7 +467,6 @@ class ServiceConfigResourcesMixin:
             "pre_send_check_model_preset_id",
             "thinking_speech_level",
             "wake_policy",
-            "selected_conversation_display_name_id",
             "periodic_thought_topics",
         }
         unsupported_fields = sorted(set(payload.keys()) - supported_fields)
@@ -671,25 +543,6 @@ class ServiceConfigResourcesMixin:
         if "periodic_thought_topics" in payload:
             self._validate_periodic_thought_topics(payload["periodic_thought_topics"])
             state["periodic_thought_topics"] = payload["periodic_thought_topics"]
-
-        if "selected_conversation_display_name_id" in payload:
-            selected_display_name_id = payload["selected_conversation_display_name_id"]
-            if (
-                not isinstance(selected_display_name_id, str)
-                or not selected_display_name_id
-            ):
-                raise ServiceError(
-                    400,
-                    "invalid_selected_conversation_display_name_id",
-                    "selected_conversation_display_name_id must be a non-empty string.",
-                )
-            if selected_display_name_id not in state["conversation_display_names"]:
-                raise ServiceError(
-                    404,
-                    "conversation_display_name_not_found",
-                    "The selected conversation display name does not exist.",
-                )
-            state["selected_conversation_display_name_id"] = selected_display_name_id
 
         # 永続化
         self.store.write_state(state)
@@ -1216,7 +1069,6 @@ class ServiceConfigResourcesMixin:
             "pre_send_check_model_preset_id",
             "thinking_speech_level",
             "wake_policy",
-            "selected_conversation_display_name_id",
             "periodic_thought_topics",
         }
         unsupported_current_fields = sorted(set(current.keys()) - supported_current_fields)
@@ -1254,22 +1106,6 @@ class ServiceConfigResourcesMixin:
         self._validate_illuminance_source(current["wake_policy"], state["environment_settings"])
         if "periodic_thought_topics" in current:
             self._validate_periodic_thought_topics(current.get("periodic_thought_topics"))
-        selected_display_name_id = current.get("selected_conversation_display_name_id")
-        if (
-            not isinstance(selected_display_name_id, str)
-            or not selected_display_name_id
-        ):
-            raise ServiceError(
-                400,
-                "invalid_selected_conversation_display_name_id",
-                "selected_conversation_display_name_id must be a non-empty string.",
-            )
-        if selected_display_name_id not in state["conversation_display_names"]:
-            raise ServiceError(
-                404,
-                "conversation_display_name_not_found",
-                "The selected conversation display name does not exist.",
-            )
 
         removed_memory_set_ids = tuple(previous_memory_sets.keys() - memory_sets.keys())
         self._require_memory_sets_idle(removed_memory_set_ids)
@@ -1285,7 +1121,6 @@ class ServiceConfigResourcesMixin:
         state["wake_policy"] = current["wake_policy"]
         if "periodic_thought_topics" in current:
             state["periodic_thought_topics"] = current["periodic_thought_topics"]
-        state["selected_conversation_display_name_id"] = selected_display_name_id
         state["personas"] = personas
         state["memory_sets"] = memory_sets
         state["model_presets"] = model_presets
@@ -1322,9 +1157,6 @@ class ServiceConfigResourcesMixin:
                 "pre_send_check_model_preset_id"
             ],
             "thinking_speech_level": state["thinking_speech_level"],
-            "selected_conversation_display_name_id": state[
-                "selected_conversation_display_name_id"
-            ],
             "periodic_thought_topics": deepcopy(state.get("periodic_thought_topics") or []),
         }
 

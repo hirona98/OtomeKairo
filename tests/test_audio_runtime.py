@@ -150,7 +150,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
                 service.store.write_state(state)
                 service._audio_runtime.reload_settings()
 
-                display_name = service.create_conversation_display_name(
+                person = service.create_person(
                     "token",
                     {"display_name": "テスト"},
                 )
@@ -222,9 +222,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
                     "token",
                     {
                         "owner_client_id": "web-audio-test",
-                        "conversation_display_name_id": display_name[
-                            "conversation_display_name_id"
-                        ],
+                        "person_ref": person["person_ref"],
                     },
                 )
                 self.assertEqual(enrollment["owner_client_id"], "web-audio-test")
@@ -320,7 +318,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
                 service.store.write_state(state)
                 service._audio_runtime.reload_settings()
 
-                display_name = service.create_conversation_display_name(
+                person = service.create_person(
                     "token",
                     {"display_name": "テスト"},
                 )
@@ -392,9 +390,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
                     "token",
                     {
                         "owner_client_id": "web-audio-test",
-                        "conversation_display_name_id": display_name[
-                            "conversation_display_name_id"
-                        ],
+                        "person_ref": person["person_ref"],
                     },
                 )
 

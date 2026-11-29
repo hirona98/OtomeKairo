@@ -1248,31 +1248,29 @@ class ServiceInputPipelineMixin:
         if not person_refs:
             return []
 
-        # 音声人物の呼び名は config DB の割当を正本にする。
-        for person_ref in person_refs:
-            if not person_ref.startswith("person:voice:"):
-                continue
-            speaker = self.store.get_voice_speaker(person_ref)
-            if speaker is not None:
-                display_names[person_ref] = speaker["display_name"]
+        # 人物の呼び名は memory.db の persons を正本にする。
+        for person_ref, person in self.store.get_persons(person_refs).items():
+            display_names[person_ref] = person["display_name"]
 
         memory_set_id = state.get("selected_memory_set_id")
         if not isinstance(memory_set_id, str) or not memory_set_id.strip():
             return []
-        records = self.store.get_entity_registry_records(
-            memory_set_id=memory_set_id,
-            entity_refs=person_refs,
-        )
-        for record in records:
-            entity_ref = record.get("entity_ref")
-            display_name = record.get("display_name")
-            if (
-                isinstance(entity_ref, str)
-                and entity_ref.startswith("person:")
-                and isinstance(display_name, str)
-                and display_name.strip()
-            ):
-                display_names.setdefault(entity_ref, display_name.strip())
+        missing_refs = [ref for ref in person_refs if ref not in display_names]
+        if missing_refs:
+            records = self.store.get_entity_registry_records(
+                memory_set_id=memory_set_id,
+                entity_refs=missing_refs,
+            )
+            for record in records:
+                entity_ref = record.get("entity_ref")
+                display_name = record.get("display_name")
+                if (
+                    isinstance(entity_ref, str)
+                    and entity_ref.startswith("person:")
+                    and isinstance(display_name, str)
+                    and display_name.strip()
+                ):
+                    display_names.setdefault(entity_ref, display_name.strip())
 
         items: list[dict[str, str]] = []
         for person_ref in person_refs:

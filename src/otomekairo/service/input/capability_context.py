@@ -328,7 +328,11 @@ class ServiceInputCapabilityContextMixin:
                 continue
             person_ref = item.get("person_ref")
             display_name = item.get("display_name")
-            if not isinstance(person_ref, str) or not person_ref.startswith("person:mcp:"):
+            if (
+                not isinstance(person_ref, str)
+                or not person_ref.startswith("person:")
+                or not person_ref.removeprefix("person:")
+            ):
                 continue
             if not isinstance(display_name, str) or not display_name.strip():
                 continue

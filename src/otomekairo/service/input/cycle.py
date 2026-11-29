@@ -83,6 +83,7 @@ class ServiceInputCycleMixin:
             required=True,
             require_speaker=True,
         )
+        interaction_context = self._resolve_interaction_persons(interaction_context)
         input_images = self._normalize_visual_observation_images(payload.get("images"), allow_missing=True)
         if not isinstance(input_text, str):
             raise ServiceError(400, "invalid_text", "The text field must be a string.")

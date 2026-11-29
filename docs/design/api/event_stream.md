@@ -248,10 +248,10 @@ server -> client の代表例（capability request 1 件と通知系）:
     "source_kind": "local_microphone",
     "source_client_id": "microphone-connector-main",
     "message": "おとめ、今日の予定を教えて",
-    "interaction_ref": "interaction:voice:direct:550e8400-e29b-41d4-a716-446655440000",
-    "speaker_ref": "person:voice:550e8400-e29b-41d4-a716-446655440000",
+    "interaction_ref": "interaction:direct:person:1",
+    "speaker_ref": "person:1",
     "participant_refs": [
-      "person:voice:550e8400-e29b-41d4-a716-446655440000"
+      "person:1"
     ],
     "display_name": "ひろ"
   }

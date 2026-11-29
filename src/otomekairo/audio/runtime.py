@@ -23,6 +23,7 @@ from otomekairo.audio.segmenter import AudioSegmenter, FRAME_BYTES, SegmentedUtt
 from otomekairo.event_stream import ServerWebSocket, WebSocketProtocolError
 from otomekairo.memory.utils import local_now, now_iso
 from otomekairo.service.common import ServiceError, debug_log
+from otomekairo.store.persons import direct_interaction_ref_for_person
 
 
 AUDIO_PROTOCOL_VERSION = "2"
@@ -431,12 +432,27 @@ class AudioRuntime:
         self._publish_state(force=True)
         return session
 
-    def list_speakers(self) -> dict[str, Any]:
-        return {"speakers": self._service.store.list_voice_speakers()}
+    def has_active_enrollment(self) -> bool:
+        with self._condition:
+            return self._enrollment is not None
+
+    def has_active_enrollment_for_person(self, person_ref: str) -> bool:
+        with self._condition:
+            return (
+                self._enrollment is not None
+                and self._enrollment["target_person_ref"] == person_ref
+            )
+
+    def reload_speakers(self) -> None:
+        with self._condition:
+            self._discard_audio_locked()
+            self._refresh_pause_state_locked()
+        self._publish_state(force=True)
 
     def start_enrollment(self, payload: dict[str, Any]) -> dict[str, Any]:
         self._validate_enrollment_payload(payload)
         owner_client_id = payload["owner_client_id"].strip()
+        target_person_ref = payload["person_ref"].strip()
         with self._condition:
             if self._enrollment is not None:
                 raise ServiceError(
@@ -460,57 +476,20 @@ class AudioRuntime:
                     "The current audio source is unavailable.",
                 )
 
-            existing_person_ref = payload.get("person_ref")
-            if existing_person_ref is not None:
-                existing = self._service.store.get_voice_speaker(
-                    existing_person_ref
+            existing = self._service.store.get_person(target_person_ref)
+            if existing is None:
+                raise ServiceError(
+                    404,
+                    "person_not_found",
+                    "The requested person does not exist.",
                 )
-                if existing is None:
-                    raise ServiceError(
-                        404,
-                        "speaker_not_found",
-                        "The requested speaker does not exist.",
-                    )
-                conversation_display_name_id = existing[
-                    "conversation_display_name_id"
-                ]
-                display_name = existing["display_name"]
-                target_person_ref = existing_person_ref
-                public_person_ref = existing_person_ref
-            else:
-                conversation_display_name_id = payload[
-                    "conversation_display_name_id"
-                ].strip()
-                definition = self._service.store.get_conversation_display_name(
-                    conversation_display_name_id
-                )
-                if definition is None:
-                    raise ServiceError(
-                        404,
-                        "conversation_display_name_not_found",
-                        "The conversation display name does not exist.",
-                    )
-                if any(
-                    speaker["conversation_display_name_id"]
-                    == conversation_display_name_id
-                    for speaker in self._service.store.list_voice_speakers()
-                ):
-                    raise ServiceError(
-                        409,
-                        "conversation_display_name_already_assigned",
-                        "The conversation display name is assigned to another speaker.",
-                    )
-                display_name = definition["display_name"]
-                target_person_ref = f"person:voice:{uuid.uuid4()}"
-                public_person_ref = None
+            display_name = existing["display_name"]
 
             started_at = local_now()
             self._enrollment = {
                 "enrollment_id": f"speaker_enrollment:{uuid.uuid4().hex}",
                 "owner_client_id": owner_client_id,
                 "target_person_ref": target_person_ref,
-                "public_person_ref": public_person_ref,
-                "conversation_display_name_id": conversation_display_name_id,
                 "display_name": display_name,
                 "embeddings": [],
                 "expires_monotonic": time.monotonic()
@@ -555,67 +534,19 @@ class AudioRuntime:
         self._publish_state(force=True)
         return summary
 
-    def assign_speaker_conversation_display_name(
-        self,
-        person_ref: str,
-        payload: dict[str, Any],
-    ) -> dict[str, Any]:
-        if set(payload) != {"conversation_display_name_id"}:
-            raise ServiceError(
-                400,
-                "invalid_conversation_display_name_assignment",
-                "conversation_display_name_id is required.",
-            )
-        display_name_id = payload.get("conversation_display_name_id")
-        if not isinstance(display_name_id, str) or not display_name_id.strip():
-            raise ServiceError(
-                400,
-                "invalid_conversation_display_name_assignment",
-                "conversation_display_name_id must be a non-empty string.",
-            )
-        normalized_display_name_id = display_name_id.strip()
-        if self._service.store.get_conversation_display_name(
-            normalized_display_name_id
-        ) is None:
-            raise ServiceError(
-                404,
-                "conversation_display_name_not_found",
-                "The conversation display name does not exist.",
-            )
-        try:
-            speaker = self._service.store.assign_voice_speaker_conversation_display_name(
-                person_ref=person_ref,
-                conversation_display_name_id=normalized_display_name_id,
-            )
-        except ValueError as exc:
-            if str(exc) == "conversation_display_name_assignment_conflict":
-                raise ServiceError(
-                    409,
-                    "conversation_display_name_already_assigned",
-                    "The conversation display name is assigned to another speaker.",
-                ) from exc
-            raise
-        if speaker is None:
-            raise ServiceError(
-                404,
-                "speaker_not_found",
-                "The requested speaker does not exist.",
-            )
-        return speaker
-
     def unregister_speaker(self, person_ref: str) -> dict[str, Any]:
-        speaker = self._service.store.unregister_voice_speaker(person_ref)
-        if speaker is None:
+        person = self._service.store.unregister_person_voice(person_ref)
+        if person is None:
             raise ServiceError(
                 404,
-                "speaker_not_found",
-                "The requested speaker does not exist.",
+                "person_not_found",
+                "The requested person does not exist.",
             )
         with self._condition:
             self._discard_audio_locked()
             self._refresh_pause_state_locked()
         self._publish_state(force=True)
-        return speaker
+        return person
 
     def activate_normal_input(self) -> None:
         with self._lock:
@@ -1140,14 +1071,13 @@ class AudioRuntime:
                 mean_embedding = self._models.mean_embedding(
                     self._enrollment["embeddings"]
                 )
-                self._service.store.replace_voice_speaker_registration(
+                updated_person = self._service.store.replace_person_voice_registration(
                     person_ref=self._enrollment["target_person_ref"],
-                    conversation_display_name_id=self._enrollment[
-                        "conversation_display_name_id"
-                    ],
                     embedding=mean_embedding,
                     model_id=self._models.speaker_model_id,
                 )
+                if updated_person is None:
+                    raise RuntimeError("Enrollment target person does not exist.")
                 self._enrollment = None
                 result_code = "enrollment_completed"
             self._last_utterance_result = {
@@ -1177,7 +1107,7 @@ class AudioRuntime:
             return
         settings = self._settings
         stt = settings["stt"]
-        speakers = self._service.store.list_voice_speakers(
+        speakers = self._service.store.list_persons(
             registered_only=True,
             include_embedding=True,
         )
@@ -1298,11 +1228,10 @@ class AudioRuntime:
         person_ref: str,
         matched_wake_word: str | None,
     ) -> None:
-        speaker = self._service.store.get_voice_speaker(person_ref)
-        if speaker is None:
+        person = self._service.store.get_person(person_ref)
+        if person is None:
             return
-        voice_id = person_ref.removeprefix("person:voice:")
-        interaction_ref = f"interaction:voice:direct:{voice_id}"
+        interaction_ref = direct_interaction_ref_for_person(person_ref)
         client_context: dict[str, Any] = {
             "client_id": item.source_client_id,
             "source_kind": item.source,
@@ -1349,7 +1278,7 @@ class AudioRuntime:
                     "participants": [
                         {
                             "person_ref": person_ref,
-                            "display_name": speaker["display_name"],
+                            "display_name": person["display_name"],
                         }
                     ],
                 },
@@ -1462,12 +1391,10 @@ class AudioRuntime:
         if self._enrollment is not None:
             return None
         current_model_speakers = [
-            speaker
-            for speaker in self._service.store.list_voice_speakers(
-                registered_only=True
-            )
+            person
+            for person in self._service.store.list_persons(registered_only=True)
             if self._models is not None
-            and speaker["model_id"] == self._models.speaker_model_id
+            and person["voice_registration"]["model_id"] == self._models.speaker_model_id
         ]
         if not current_model_speakers:
             return "speaker_enrollment_required"
@@ -1605,10 +1532,7 @@ class AudioRuntime:
         return {
             "enrollment_id": self._enrollment["enrollment_id"],
             "owner_client_id": self._enrollment["owner_client_id"],
-            "person_ref": self._enrollment["public_person_ref"],
-            "conversation_display_name_id": self._enrollment[
-                "conversation_display_name_id"
-            ],
+            "person_ref": self._enrollment["target_person_ref"],
             "display_name": self._enrollment["display_name"],
             "required_samples": ENROLLMENT_REQUIRED_SAMPLES,
             "completed_samples": len(self._enrollment["embeddings"]),
@@ -1621,7 +1545,7 @@ class AudioRuntime:
         return {
             "enrollment_id": self._enrollment["enrollment_id"],
             "owner_client_id": self._enrollment["owner_client_id"],
-            "target_person_ref": self._enrollment["public_person_ref"],
+            "target_person_ref": self._enrollment["target_person_ref"],
             "required_samples": ENROLLMENT_REQUIRED_SAMPLES,
             "completed_samples": len(self._enrollment["embeddings"]),
             "expires_at": self._enrollment["expires_at"],
@@ -2011,16 +1935,11 @@ class AudioRuntime:
                 "invalid_speaker_enrollment",
                 "Speaker enrollment body must be an object.",
             )
-        new_fields = {"owner_client_id", "conversation_display_name_id"}
-        existing_fields = {"owner_client_id", "person_ref"}
-        if frozenset(payload) not in {
-            frozenset(new_fields),
-            frozenset(existing_fields),
-        }:
+        if set(payload) != {"owner_client_id", "person_ref"}:
             raise ServiceError(
                 400,
                 "invalid_speaker_enrollment",
-                "Speaker enrollment fields are invalid.",
+                "Speaker enrollment requires owner_client_id and person_ref.",
             )
         owner_client_id = payload.get("owner_client_id")
         if not isinstance(owner_client_id, str) or not owner_client_id.strip():
@@ -2029,26 +1948,17 @@ class AudioRuntime:
                 "invalid_speaker_enrollment",
                 "owner_client_id is required.",
             )
-        if "conversation_display_name_id" in payload:
-            display_name_id = payload.get("conversation_display_name_id")
-            if not isinstance(display_name_id, str) or not display_name_id.strip():
-                raise ServiceError(
-                    400,
-                    "invalid_speaker_enrollment",
-                    "conversation_display_name_id is required for a new speaker.",
-                )
-        if "person_ref" in payload:
-            person_ref = payload.get("person_ref")
-            if (
-                not isinstance(person_ref, str)
-                or not person_ref.startswith("person:voice:")
-                or person_ref == "person:voice:"
-            ):
-                raise ServiceError(
-                    400,
-                    "invalid_speaker_enrollment",
-                    "person_ref is invalid.",
-                )
+        person_ref = payload.get("person_ref")
+        if (
+            not isinstance(person_ref, str)
+            or not person_ref.strip().startswith("person:")
+            or not person_ref.strip().removeprefix("person:")
+        ):
+            raise ServiceError(
+                400,
+                "invalid_speaker_enrollment",
+                "person_ref is invalid.",
+            )
 
     def _read_audio_settings(self) -> dict[str, Any]:
         state = self._service.store.read_state()

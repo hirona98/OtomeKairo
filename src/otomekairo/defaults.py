@@ -27,8 +27,7 @@ DEFAULT_GEMINI_GENERATION_MODEL = "openrouter/google/gemini-3.1-flash-lite"
 DEFAULT_PRE_SEND_CHECK_MODEL = "openrouter/openai/gpt-6-luna"
 DEFAULT_GEMINI_EMBEDDING_MODEL = "openrouter/google/gemini-embedding-001"
 DEFAULT_PERSONA_DISPLAY_NAME = "初音ミク"
-DEFAULT_CONVERSATION_DISPLAY_NAME_ID = "conversation_display_name:default"
-DEFAULT_CONVERSATION_DISPLAY_NAME = "マスター"
+DEFAULT_INITIAL_PERSON_DISPLAY_NAME = "マスター"
 DEFAULT_ELYTH_MCP_SERVER_ID = "elyth"
 DEFAULT_ELYTH_PERIODIC_THOUGHT_TOPIC_ID = "elyth"
 DEFAULT_MIN_PERIODIC_THINKING_INTERVAL_SECONDS = 3600
@@ -220,10 +219,6 @@ def build_default_state() -> dict:
         "pre_send_check_model_preset_id": PRE_SEND_CHECK_MODEL_PRESET_ID,
         "selected_avatar_id": DEFAULT_AVATAR_ID,
         "thinking_speech_level": DEFAULT_THINKING_SPEECH_LEVEL,
-        "selected_conversation_display_name_id": DEFAULT_CONVERSATION_DISPLAY_NAME_ID,
-        "conversation_display_names": {
-            DEFAULT_CONVERSATION_DISPLAY_NAME_ID: build_default_conversation_display_name(),
-        },
         "audio_output_settings": {
             "destination": "otomekairo",
             "local_output_device": None,
@@ -272,14 +267,6 @@ def build_default_state() -> dict:
         "desktop_capture_settings": build_default_desktop_capture(),
 
         "console_client_settings": {},
-    }
-
-
-def build_default_conversation_display_name() -> dict:
-    # 会話入力と音声話者で共有する呼ばれ方の既定定義。
-    return {
-        "conversation_display_name_id": DEFAULT_CONVERSATION_DISPLAY_NAME_ID,
-        "display_name": DEFAULT_CONVERSATION_DISPLAY_NAME,
     }
 
 

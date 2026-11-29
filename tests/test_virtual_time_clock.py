@@ -46,11 +46,11 @@ with installed_clock(clock):
     from otomekairo.service.input.mixin import local_now as input_now
     from otomekairo.service.visual_daily import local_now as daily_now
     from otomekairo.audio.runtime import local_now as audio_now
-    from otomekairo.store.config import now_iso as config_now
+    from otomekairo.store.persons import now_iso as persons_now
     from otomekairo.memory.reflection.consolidator import now_iso as reflection_now
     before = time.monotonic()
     clock.advance_to(clock.now() + timedelta(days=30))
-    values = [now_iso(), input_now().isoformat(), daily_now().isoformat(), audio_now().isoformat(), config_now(), reflection_now()]
+    values = [now_iso(), input_now().isoformat(), daily_now().isoformat(), audio_now().isoformat(), persons_now(), reflection_now()]
     assert set(values) == {'2026-11-02T09:00:00+09:00'}
     assert local_datetime(now_iso()).hour == 9
     assert 0 <= time.monotonic() - before < 5

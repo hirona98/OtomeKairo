@@ -2,8 +2,8 @@ const state = {
   clientId: "",
   conversationPersonRef: "",
   conversationInteractionRef: "",
-  conversationDisplayName: "",
-  conversationDisplayNames: [],
+  persons: [],
+  selectedSettingsPersonRef: "",
   editor: null,
   avatarSpeech: null,
   consoleClient: null,
@@ -17,7 +17,6 @@ const state = {
   apiDocs: null,
   audioInputDevices: null,
   audioOutputDevices: null,
-  speakers: [],
   audioRuntime: null,
   activeEnrollment: null,
   selectedAvatarId: "",
@@ -126,8 +125,8 @@ const OBSERVATION_STATUS_LABELS = {
 const DESKTOP_WAKE_OBSERVATION_ID = "observation:main_desktop";
 const DEFAULT_WAKE_INTERVAL_SECONDS = 300;
 const WEB_MICROPHONE_DEVICE_KEY = "otomekairo.web_microphone_device_id";
-const CONVERSATION_PERSON_NAME_KEY = "otomekairo.conversation_display_name";
-// プルダウン専用。conversation_display_name_id とは重ならない。
+const CONVERSATION_PERSON_REF_KEY = "otomekairo.person_ref";
+// プルダウン専用。person_ref（person:*）とは重ならない。
 const CONVERSATION_PERSON_FREE = "free";
 const MICROPHONE_SOURCE_LABELS = {
   local_microphone: "OtomeKairo",
@@ -266,78 +265,71 @@ function initializeClientId() {
   sessionStorage.setItem("otomekairo.client_id", state.clientId);
 }
 
-function loadConversationIdentity() {
-  const personRef = localStorage.getItem("otomekairo.person_ref") || `person:web:${idSuffix()}`;
-  const interactionRef = localStorage.getItem("otomekairo.interaction_ref")
-    || `interaction:web:direct:${personRef.slice("person:".length)}`;
-  state.conversationPersonRef = personRef;
-  state.conversationInteractionRef = interactionRef;
-  localStorage.setItem("otomekairo.person_ref", personRef);
-  localStorage.setItem("otomekairo.interaction_ref", interactionRef);
+function formatPersonExternalIdentities(person) {
+  const identities = Array.isArray(person?.external_identities) ? person.external_identities : [];
+  return identities
+    .map((identity) => `${identity.source_namespace}:${identity.external_id}`)
+    .join(", ");
 }
 
-async function loadConversationConfig() {
-  try {
-    const config = await apiRequest("/ui/api/config");
-    state.conversationDisplayNames = clone(config.conversation_display_names || []);
-    const selectedDisplayName = arrayById(
-      state.conversationDisplayNames,
-      "conversation_display_name_id",
-      config.settings_snapshot.selected_conversation_display_name_id,
-    );
-    state.conversationDisplayName = selectedDisplayName?.display_name || "";
-    renderConversationPersonChoices();
-  } catch (error) {
-    showNotice(error.message, true);
+function personOptionLabel(person, allPersons = state.persons) {
+  const displayName = typeof person?.display_name === "string" ? person.display_name : "";
+  const duplicateNameCount = (allPersons || []).filter(
+    (item) => item?.display_name === displayName,
+  ).length;
+  const externalSummary = formatPersonExternalIdentities(person);
+  const details = [];
+  if (externalSummary) {
+    details.push(externalSummary);
   }
+  if (person?.voice_registration?.status === "registered") {
+    details.push("音声登録済み");
+  }
+  if (duplicateNameCount > 1 && person?.person_ref) {
+    details.push(person.person_ref);
+  }
+  return details.length > 0 ? `${displayName}（${details.join(" / ")}）` : displayName;
 }
 
-function conversationPersonDefinitions() {
-  return (state.conversationDisplayNames || []).filter((definition) => (
-    typeof definition?.conversation_display_name_id === "string"
-    && definition.conversation_display_name_id
-    && definition.conversation_display_name_id !== CONVERSATION_PERSON_FREE
-    && typeof definition?.display_name === "string"
-    && definition.display_name
+function directInteractionRefForPerson(person) {
+  if (typeof person?.direct_interaction_ref === "string" && person.direct_interaction_ref) {
+    return person.direct_interaction_ref;
+  }
+  return person?.person_ref ? `interaction:direct:${person.person_ref}` : "";
+}
+
+function setSelectedConversationPerson(person) {
+  if (person?.person_ref) {
+    state.conversationPersonRef = person.person_ref;
+    state.conversationInteractionRef = directInteractionRefForPerson(person);
+    localStorage.setItem(CONVERSATION_PERSON_REF_KEY, person.person_ref);
+    return;
+  }
+  state.conversationPersonRef = "";
+  state.conversationInteractionRef = "";
+}
+
+function conversationPersons() {
+  return (state.persons || []).filter((person) => (
+    typeof person?.person_ref === "string"
+    && person.person_ref
+    && person.person_ref !== CONVERSATION_PERSON_FREE
+    && typeof person?.display_name === "string"
+    && person.display_name
   ));
 }
 
-function persistConversationPersonName(name) {
-  localStorage.setItem(CONVERSATION_PERSON_NAME_KEY, name);
-}
-
-function applyConversationPersonSelection(select, input) {
-  const free = select.value === CONVERSATION_PERSON_FREE;
-  input.hidden = !free;
-  if (select.dataset.touched !== "true") {
-    return;
-  }
-  if (free) {
-    persistConversationPersonName(input.value);
-    return;
-  }
-  const definition = arrayById(
-    conversationPersonDefinitions(),
-    "conversation_display_name_id",
-    select.value,
-  );
-  if (definition) {
-    persistConversationPersonName(definition.display_name);
-  }
-}
-
-function renderConversationPersonChoices() {
+function renderConversationPersonChoices({ preferredPersonRef = undefined } = {}) {
   const select = element("conversation-person-select");
   const input = element("conversation-person-name");
-  const definitions = conversationPersonDefinitions();
+  const persons = conversationPersons();
   const previousValue = select.value;
-  const touched = select.dataset.touched === "true";
 
   select.replaceChildren();
-  for (const definition of definitions) {
+  for (const person of persons) {
     const option = document.createElement("option");
-    option.value = definition.conversation_display_name_id;
-    option.textContent = definition.display_name;
+    option.value = person.person_ref;
+    option.textContent = personOptionLabel(person, persons);
     select.append(option);
   }
   const freeOption = document.createElement("option");
@@ -345,67 +337,67 @@ function renderConversationPersonChoices() {
   freeOption.textContent = "自由入力";
   select.append(freeOption);
 
-  if (touched && previousValue) {
-    const selected = previousValue === CONVERSATION_PERSON_FREE
-      ? null
-      : arrayById(definitions, "conversation_display_name_id", previousValue);
-    if (previousValue === CONVERSATION_PERSON_FREE || selected) {
-      select.value = previousValue;
-      applyConversationPersonSelection(select, input);
-      return;
-    }
-    const storedName = localStorage.getItem(CONVERSATION_PERSON_NAME_KEY) || "";
-    const renamed = definitions.find((definition) => definition.display_name === storedName);
-    if (renamed) {
-      select.value = renamed.conversation_display_name_id;
-      applyConversationPersonSelection(select, input);
-      return;
-    }
+  let nextPersonRef = "";
+  if (preferredPersonRef === CONVERSATION_PERSON_FREE) {
     select.value = CONVERSATION_PERSON_FREE;
-    input.value = storedName;
-    applyConversationPersonSelection(select, input);
+    input.hidden = false;
+    setSelectedConversationPerson(null);
     return;
+  }
+  if (typeof preferredPersonRef === "string" && arrayById(persons, "person_ref", preferredPersonRef)) {
+    nextPersonRef = preferredPersonRef;
+  } else if (previousValue === CONVERSATION_PERSON_FREE) {
+    select.value = CONVERSATION_PERSON_FREE;
+    input.hidden = false;
+    setSelectedConversationPerson(null);
+    return;
+  } else if (previousValue && arrayById(persons, "person_ref", previousValue)) {
+    nextPersonRef = previousValue;
+  } else {
+    const storedRef = localStorage.getItem(CONVERSATION_PERSON_REF_KEY) || "";
+    if (storedRef && arrayById(persons, "person_ref", storedRef)) {
+      nextPersonRef = storedRef;
+    } else if (persons[0]) {
+      nextPersonRef = persons[0].person_ref;
+    }
   }
 
-  const stored = localStorage.getItem(CONVERSATION_PERSON_NAME_KEY);
-  const storedName = typeof stored === "string" ? stored : "";
-  const matched = storedName
-    ? definitions.find((definition) => definition.display_name === storedName)
-    : null;
-  if (matched) {
-    select.value = matched.conversation_display_name_id;
+  if (nextPersonRef) {
+    const selected = arrayById(persons, "person_ref", nextPersonRef);
+    select.value = selected.person_ref;
     input.hidden = true;
-    return;
-  }
-  if (storedName) {
-    select.value = CONVERSATION_PERSON_FREE;
-    input.value = storedName;
-    input.hidden = false;
-    return;
-  }
-  const preferred = definitions.find((definition) => (
-    definition.display_name === state.conversationDisplayName
-  )) || definitions[0];
-  if (preferred) {
-    select.value = preferred.conversation_display_name_id;
-    input.hidden = true;
+    setSelectedConversationPerson(selected);
     return;
   }
   select.value = CONVERSATION_PERSON_FREE;
   input.hidden = false;
+  setSelectedConversationPerson(null);
 }
 
-function conversationPersonName() {
+async function handleConversationPersonSelectionChange() {
   const select = element("conversation-person-select");
-  if (select.value === CONVERSATION_PERSON_FREE) {
-    return element("conversation-person-name").value.trim();
+  const input = element("conversation-person-name");
+  const free = select.value === CONVERSATION_PERSON_FREE;
+  input.hidden = !free;
+  if (free) {
+    setSelectedConversationPerson(null);
+    element("messages").replaceChildren();
+    input.focus();
+    return;
   }
-  const definition = arrayById(
-    conversationPersonDefinitions(),
-    "conversation_display_name_id",
-    select.value,
-  );
-  return typeof definition?.display_name === "string" ? definition.display_name.trim() : "";
+  const person = arrayById(conversationPersons(), "person_ref", select.value);
+  setSelectedConversationPerson(person);
+  await loadConversationHistory({ replace: true });
+}
+
+async function loadInitialPersons() {
+  try {
+    const response = await apiRequest("/ui/api/persons");
+    state.persons = clone(response.persons || []);
+    renderConversationPersonChoices();
+  } catch (error) {
+    showNotice(error.message, true);
+  }
 }
 
 async function loadAvatarSpeech() {
@@ -1393,6 +1385,13 @@ function connectEventStream() {
         pending?.images || [],
         { displayName: payload.data.display_name },
       );
+      if (
+        typeof payload.data.speaker_ref === "string"
+        && payload.data.speaker_ref
+        && !arrayById(state.persons, "person_ref", payload.data.speaker_ref)
+      ) {
+        refreshPersons();
+      }
       refreshDashboard({ silent: true });
     } else if (
       payload?.type === "system_notice"
@@ -2015,7 +2014,7 @@ function updateAudioRuntimeState(runtimeState) {
     };
   } else if (hadEnrollment) {
     state.activeEnrollment = null;
-    refreshSpeakers();
+    refreshPersons();
   }
   if (
     state.webAudio.inputSessionId
@@ -2261,10 +2260,19 @@ function addMessage(kind, text, images = [], options = {}) {
   element("messages").scrollTop = element("messages").scrollHeight;
 }
 
-async function loadConversationHistory() {
+async function loadConversationHistory({ replace = false } = {}) {
+  if (replace) {
+    element("messages").replaceChildren();
+  }
+  if (!state.conversationInteractionRef) {
+    return;
+  }
   const history = await apiRequest(
     `/ui/api/conversation/history?interaction_ref=${encodeURIComponent(state.conversationInteractionRef)}`,
   );
+  if (replace) {
+    element("messages").replaceChildren();
+  }
   for (const message of history.messages || []) {
     addMessage(message.role === "person" ? "person" : "assistant", message.message, [], {
       displayName: message.display_name || "",
@@ -2307,22 +2315,29 @@ async function sendMessage(event) {
   if (!text && !state.attachment) {
     return;
   }
-  const images = state.attachment ? [state.attachment.data] : [];
-  const personRef = state.conversationPersonRef;
-  const displayName = conversationPersonName();
-  const interactionRef = state.conversationInteractionRef;
-  if (!displayName) {
+  const personSelect = element("conversation-person-select");
+  const personNameInput = element("conversation-person-name");
+  const isFreeInput = personSelect.value === CONVERSATION_PERSON_FREE;
+  let targetPerson = isFreeInput
+    ? null
+    : arrayById(conversationPersons(), "person_ref", personSelect.value);
+  const freeDisplayName = isFreeInput ? personNameInput.value.trim() : "";
+  if (isFreeInput && !freeDisplayName) {
     showNotice("対話人物の名前を入力してください。", true);
-    const personName = element("conversation-person-name");
-    if (!personName.hidden) {
-      personName.focus();
+    if (!personNameInput.hidden) {
+      personNameInput.focus();
     }
+    return;
+  }
+  if (!isFreeInput && !targetPerson) {
+    showNotice("対話人物を選択してください。", true);
     return;
   }
   if (!state.eventSocket || state.eventSocket.readyState !== WebSocket.OPEN) {
     showNotice("イベント接続が完了してから送信してください。", true);
     return;
   }
+  const images = state.attachment ? [state.attachment.data] : [];
   const messageId = `chat_message:${idSuffix()}`;
   state.pendingConversationInputs.set(messageId, { images });
   input.value = "";
@@ -2331,6 +2346,20 @@ async function sendMessage(event) {
   element("send-message").disabled = true;
   setStatus("状態: 会話入力処理中", "processing");
   try {
+    if (isFreeInput) {
+      const created = await apiRequest("/ui/api/persons", {
+        method: "POST",
+        body: JSON.stringify({ display_name: freeDisplayName }),
+      });
+      personNameInput.value = "";
+      await refreshPersons({
+        preferredConversationPersonRef: created.person_ref,
+      });
+      targetPerson = arrayById(conversationPersons(), "person_ref", created.person_ref) || created;
+    }
+    const personRef = targetPerson.person_ref;
+    const displayName = targetPerson.display_name;
+    const interactionRef = directInteractionRefForPerson(targetPerson);
     const result = await apiRequest("/ui/api/conversation", {
       method: "POST",
       body: JSON.stringify({
@@ -2472,8 +2501,7 @@ async function loadSettingsDrafts() {
       apiDocs,
       audioInputDevices,
       audioOutputDevices,
-      speakers,
-      conversationDisplayNames,
+      persons,
       environment,
     ] = await Promise.all([
       apiRequest("/ui/api/config/editor-state"),
@@ -2485,8 +2513,7 @@ async function loadSettingsDrafts() {
       apiRequest("/ui/api/docs"),
       apiRequest("/ui/api/audio/input-devices"),
       apiRequest("/ui/api/audio/output-devices"),
-      apiRequest("/ui/api/audio/speakers"),
-      apiRequest("/ui/api/config/conversation-display-names"),
+      apiRequest("/ui/api/persons"),
       apiRequest("/ui/api/config/environment/editor-state"),
     ]);
     let consoleClient = null;
@@ -2517,10 +2544,14 @@ async function loadSettingsDrafts() {
     state.apiDocs = clone(apiDocs);
     state.audioInputDevices = clone(audioInputDevices);
     state.audioOutputDevices = clone(audioOutputDevices);
-    state.speakers = clone(speakers.speakers || []);
-    state.conversationDisplayNames = clone(
-      conversationDisplayNames.conversation_display_names || [],
-    );
+    state.persons = clone(persons.persons || []);
+    if (!arrayById(state.persons, "person_ref", state.selectedSettingsPersonRef)) {
+      state.selectedSettingsPersonRef = (
+        arrayById(state.persons, "person_ref", state.conversationPersonRef)?.person_ref
+        || state.persons[0]?.person_ref
+        || ""
+      );
+    }
     resetMemoryDraftMeta(state.editor.memory_sets);
     state.selectedAvatarId = state.avatarSpeech.selected_avatar_id;
     state.selectedPersonaId = state.editor.current.selected_persona_id;
@@ -2664,12 +2695,6 @@ async function saveSettings({ closeAfterSave = false } = {}) {
     state.agentSkillInspection = clone(await apiRequest("/ui/api/agent-skills"));
     state.consoleClient = consoleClient ? clone(consoleClient) : null;
     resetMemoryDraftMeta(state.editor.memory_sets);
-    const selectedDisplayName = arrayById(
-      state.conversationDisplayNames,
-      "conversation_display_name_id",
-      state.editor.current.selected_conversation_display_name_id,
-    );
-    state.conversationDisplayName = selectedDisplayName?.display_name || "";
     renderSettings();
     await loadStatus({ silent: true });
     await refreshDashboard({ silent: true });
@@ -2688,6 +2713,7 @@ function renderSettings() {
   if (!state.editor || !state.avatarSpeech || !state.camera || !state.environment || !state.mcp || !state.agentSkills) {
     return;
   }
+  renderPersonsSettings();
   renderAvatar();
   renderMicrophoneSettings();
   renderConsoleClientSettings();
@@ -3039,198 +3065,262 @@ function renderLocalOutputDevices(selectedDevice) {
   select.value = selectedValue;
 }
 
-async function refreshSpeakers() {
+function personErrorMessage(error) {
+  if (error?.code === "person_last_remaining") {
+    return "最後の1人の人物は削除できません。";
+  }
+  if (error?.code === "person_voice_registered") {
+    return "音声登録済みの人物は削除できません。先に登録解除するか、別の人物へ統合してください。";
+  }
+  if (error?.code === "person_enrollment_active") {
+    return "話者登録中の人物は削除できません。";
+  }
+  if (error?.code === "person_in_use") {
+    return "この人物には記憶や会話履歴があるため削除できません。誤って分かれた場合は「人物の統合」を使ってください。";
+  }
+  if (error?.code === "person_not_found") {
+    return "指定した人物が見つかりません。";
+  }
+  if (error?.code === "person_merge_busy") {
+    return "記憶の後処理が実行中のため今は統合できません。少し待ってから再度お試しください。";
+  }
+  if (error?.code === "voice_registration_conflict") {
+    return "両方の人物に音声が登録されています。残す声紋を選択してから統合してください。";
+  }
+  if (error?.code === "speaker_enrollment_busy") {
+    return "話者登録中は人物を統合できません。";
+  }
+  return error?.message || "人物の操作に失敗しました。";
+}
+
+function selectedSettingsPersonRef() {
+  return element("settings-person-select").value || state.selectedSettingsPersonRef || "";
+}
+
+function selectedSettingsPerson() {
+  return arrayById(state.persons, "person_ref", selectedSettingsPersonRef());
+}
+
+async function refreshPersons({
+  preferredSettingsPersonRef = undefined,
+  preferredConversationPersonRef = undefined,
+} = {}) {
   try {
-    const response = await apiRequest("/ui/api/audio/speakers");
-    state.speakers = clone(response.speakers || []);
-    renderSpeakerEnrollment();
+    const response = await apiRequest("/ui/api/persons");
+    state.persons = clone(response.persons || []);
+    if (preferredSettingsPersonRef !== undefined) {
+      state.selectedSettingsPersonRef = preferredSettingsPersonRef || "";
+    }
+    if (!arrayById(state.persons, "person_ref", state.selectedSettingsPersonRef)) {
+      state.selectedSettingsPersonRef = state.persons[0]?.person_ref || "";
+    }
+    renderConversationPersonChoices({
+      preferredPersonRef: preferredConversationPersonRef,
+    });
+    renderPersonsSettings();
   } catch (error) {
     showNotice(error.message, true);
   }
 }
 
-function conversationDisplayNameErrorMessage(error) {
-  if (error?.code === "duplicate_conversation_display_name") {
-    return "同じ呼ばれ方が既に登録されています。";
+function renderPersonsSettings() {
+  const select = element("settings-person-select");
+  const persons = state.persons || [];
+  if (!arrayById(persons, "person_ref", state.selectedSettingsPersonRef)) {
+    state.selectedSettingsPersonRef = persons[0]?.person_ref || "";
   }
-  if (error?.code === "conversation_display_name_in_use") {
-    return "この呼ばれ方は最後の1件か、音声話者に割り当てられているため削除できません。";
+  select.replaceChildren();
+  for (const person of persons) {
+    const option = document.createElement("option");
+    option.value = person.person_ref;
+    option.textContent = personOptionLabel(person, persons);
+    select.append(option);
   }
-  if (error?.code === "conversation_display_name_not_found") {
-    return "指定した呼ばれ方が見つかりません。";
+  if (state.selectedSettingsPersonRef) {
+    select.value = state.selectedSettingsPersonRef;
   }
-  return error?.message || "呼ばれ方の操作に失敗しました。";
+  syncPersonEditFromSelection();
 }
 
-async function refreshConversationDisplayNames(preferredSelectedId = undefined) {
-  const response = await apiRequest("/ui/api/config/conversation-display-names");
-  state.conversationDisplayNames = clone(response.conversation_display_names || []);
-  if (preferredSelectedId !== undefined && state.editor) {
-    state.editor.current.selected_conversation_display_name_id = preferredSelectedId;
-  }
-  // 呼ばれ方は常に1件選択する。選択中が消えた場合は残りの先頭へ寄せる。
-  if (state.editor) {
-    const selectedStillExists = arrayById(
-      state.conversationDisplayNames,
-      "conversation_display_name_id",
-      state.editor.current.selected_conversation_display_name_id,
-    );
-    if (!selectedStillExists) {
-      state.editor.current.selected_conversation_display_name_id =
-        state.conversationDisplayNames[0]?.conversation_display_name_id || null;
-    }
-  }
-  const selectedDisplayName = arrayById(
-    state.conversationDisplayNames,
-    "conversation_display_name_id",
-    state.editor?.current?.selected_conversation_display_name_id,
-  );
-  state.conversationDisplayName = selectedDisplayName?.display_name || "";
-  renderConversationPersonChoices();
-  if (state.editor) {
-    renderCurrent();
-  }
+function syncPersonEditFromSelection() {
+  const personRef = element("settings-person-select").value || "";
+  state.selectedSettingsPersonRef = personRef;
+  const person = arrayById(state.persons, "person_ref", personRef);
+  element("person-display-name-edit").value = person?.display_name || "";
+
+  const externalSummary = formatPersonExternalIdentities(person);
+  element("person-external-identities").value = externalSummary;
+  element("person-external-identities-row").hidden = externalSummary === "";
+
   renderSpeakerEnrollment();
+  renderPersonMergeControls();
 }
 
-function selectedConversationDisplayNameId() {
-  return element("settings-conversation-display-name-select").value || "";
-}
-
-function syncConversationDisplayNameEditFromSelection() {
-  const conversationDisplayNameId = selectedConversationDisplayNameId();
-  if (state.editor && conversationDisplayNameId) {
-    state.editor.current.selected_conversation_display_name_id =
-      conversationDisplayNameId;
-  }
-  const definition = arrayById(
-    state.conversationDisplayNames,
-    "conversation_display_name_id",
-    conversationDisplayNameId,
+function renderPersonMergeControls() {
+  const target = selectedSettingsPerson();
+  const sourceSelect = element("person-merge-source-select");
+  const voiceRow = element("person-merge-voice-row");
+  const mergeButton = element("merge-person");
+  const previousSource = sourceSelect.value;
+  const candidates = (state.persons || []).filter(
+    (person) => person.person_ref !== target?.person_ref,
   );
-  element("conversation-display-name-edit").value = definition?.display_name || "";
-  state.conversationDisplayName = definition?.display_name || "";
-  renderSpeakerEnrollment();
+  sourceSelect.replaceChildren();
+  for (const candidate of candidates) {
+    const option = document.createElement("option");
+    option.value = candidate.person_ref;
+    option.textContent = personOptionLabel(candidate, state.persons);
+    sourceSelect.append(option);
+  }
+  if (previousSource && arrayById(candidates, "person_ref", previousSource)) {
+    sourceSelect.value = previousSource;
+  } else if (candidates[0]) {
+    sourceSelect.value = candidates[0].person_ref;
+  }
+  const source = arrayById(candidates, "person_ref", sourceSelect.value);
+  const bothRegistered = (
+    target?.voice_registration?.status === "registered"
+    && source?.voice_registration?.status === "registered"
+  );
+  voiceRow.hidden = !bothRegistered;
+  sourceSelect.disabled = candidates.length === 0;
+  mergeButton.disabled = !target || !source || Boolean(state.activeEnrollment || state.audioRuntime?.enrollment);
 }
 
-async function addConversationDisplayName() {
-  const displayName = element("conversation-display-name-edit").value.trim();
+async function addPerson() {
+  const displayName = element("person-display-name-edit").value.trim();
   if (!displayName) {
-    showNotice("追加する呼ばれ方を入力してください。", true);
+    showNotice("追加する人物の名前を入力してください。", true);
     return;
   }
   try {
-    const created = await apiRequest("/ui/api/config/conversation-display-names", {
+    const created = await apiRequest("/ui/api/persons", {
       method: "POST",
       body: JSON.stringify({ display_name: displayName }),
     });
-    const createdId = created.conversation_display_name_id || null;
-    await refreshConversationDisplayNames(createdId);
-    showNotice(`呼ばれ方「${displayName}」を追加しました。`);
+    await refreshPersons({ preferredSettingsPersonRef: created.person_ref });
+    showNotice(`人物「${displayName}」を追加しました。`);
   } catch (error) {
-    showNotice(conversationDisplayNameErrorMessage(error), true);
+    showNotice(personErrorMessage(error), true);
   }
 }
 
-async function updateConversationDisplayName() {
-  const conversationDisplayNameId = selectedConversationDisplayNameId();
-  const definition = arrayById(
-    state.conversationDisplayNames,
-    "conversation_display_name_id",
-    conversationDisplayNameId,
-  );
-  if (!definition) {
-    showNotice("変更する呼ばれ方を、上の一覧から選択してください。", true);
+async function updatePerson() {
+  const person = selectedSettingsPerson();
+  if (!person) {
+    showNotice("変更する人物を、上の一覧から選択してください。", true);
     return;
   }
-  const displayName = element("conversation-display-name-edit").value.trim();
+  const displayName = element("person-display-name-edit").value.trim();
   if (!displayName) {
-    showNotice("呼ばれ方を入力してください。", true);
+    showNotice("人物の名前を入力してください。", true);
     return;
   }
-  if (displayName === definition.display_name) {
-    showNotice("呼ばれ方は変更されていません。");
+  if (displayName === person.display_name) {
+    showNotice("人物の名前は変更されていません。");
     return;
   }
   try {
-    await apiRequest(
-      `/ui/api/config/conversation-display-names/${encodeURIComponent(conversationDisplayNameId)}`,
-      {
-        method: "PUT",
-        body: JSON.stringify({ display_name: displayName }),
-      },
-    );
-    await Promise.all([
-      refreshConversationDisplayNames(conversationDisplayNameId),
-      refreshSpeakers(),
-    ]);
-    showNotice(`呼ばれ方を「${displayName}」に変更しました。`);
+    await apiRequest(`/ui/api/persons/${encodeURIComponent(person.person_ref)}`, {
+      method: "PUT",
+      body: JSON.stringify({ display_name: displayName }),
+    });
+    await refreshPersons({ preferredSettingsPersonRef: person.person_ref });
+    showNotice(`名前を「${displayName}」に変更しました。`);
   } catch (error) {
-    showNotice(conversationDisplayNameErrorMessage(error), true);
+    showNotice(personErrorMessage(error), true);
   }
 }
 
-async function deleteConversationDisplayName() {
-  const conversationDisplayNameId = selectedConversationDisplayNameId();
-  const definition = arrayById(
-    state.conversationDisplayNames,
-    "conversation_display_name_id",
-    conversationDisplayNameId,
-  );
-  if (!definition) {
-    showNotice("削除する呼ばれ方を、上の一覧から選択してください。", true);
+async function deletePerson() {
+  const person = selectedSettingsPerson();
+  if (!person) {
+    showNotice("削除する人物を、上の一覧から選択してください。", true);
     return;
   }
-  if (!window.confirm(`「${definition.display_name}」を削除しますか？`)) {
+  if (!window.confirm(`「${person.display_name}」を削除しますか？`)) {
     return;
   }
+  const wasActiveConversationPerson = state.conversationPersonRef === person.person_ref;
   try {
-    try {
-      await apiRequest(
-        `/ui/api/config/conversation-display-names/${encodeURIComponent(conversationDisplayNameId)}`,
-        { method: "DELETE" },
-      );
-    } catch (error) {
-      if (error.code === "conversation_display_name_in_use") {
-        showNotice(
-          "この呼ばれ方は最後の1件か、音声話者に割り当てられているため削除できません。",
-          true,
-        );
-        return;
-      }
-      throw error;
+    await apiRequest(`/ui/api/persons/${encodeURIComponent(person.person_ref)}`, {
+      method: "DELETE",
+    });
+    await refreshPersons();
+    if (wasActiveConversationPerson) {
+      await loadConversationHistory({ replace: true });
     }
-    await Promise.all([
-      refreshConversationDisplayNames(
-        state.editor?.current?.selected_conversation_display_name_id,
-      ),
-      refreshSpeakers(),
-    ]);
-    showNotice(`呼ばれ方「${definition.display_name}」を削除しました。`);
+    showNotice(`人物「${person.display_name}」を削除しました。`);
   } catch (error) {
-    showNotice(conversationDisplayNameErrorMessage(error), true);
+    showNotice(personErrorMessage(error), true);
   }
 }
 
-function selectedConversationSpeaker() {
-  const displayNameId = selectedConversationDisplayNameId();
-  return state.speakers.find(
-    (speaker) => speaker.conversation_display_name_id === displayNameId,
+async function mergePerson() {
+  const target = selectedSettingsPerson();
+  const sourceRef = element("person-merge-source-select").value || "";
+  const source = arrayById(state.persons, "person_ref", sourceRef);
+  if (!target || !source) {
+    showNotice("統合する人物を選択してください。", true);
+    return;
+  }
+  const bothRegistered = (
+    target.voice_registration?.status === "registered"
+    && source.voice_registration?.status === "registered"
   );
+  const voiceResolution = bothRegistered
+    ? element("person-merge-voice-resolution").value
+    : "auto";
+  if (
+    !window.confirm(
+      `「${source.display_name}」の記憶・会話履歴・外部アカウント・声紋を「${target.display_name}」へ統合しますか？この操作は元に戻せません。`,
+    )
+  ) {
+    return;
+  }
+  const shouldReloadHistory = (
+    state.conversationPersonRef === source.person_ref
+    || state.conversationPersonRef === target.person_ref
+  );
+  const nextConversationRef = state.conversationPersonRef === source.person_ref
+    ? target.person_ref
+    : undefined;
+  try {
+    await apiRequest("/ui/api/persons/merge", {
+      method: "POST",
+      body: JSON.stringify({
+        source_person_ref: source.person_ref,
+        target_person_ref: target.person_ref,
+        voice_resolution: voiceResolution,
+      }),
+    });
+    await refreshPersons({
+      preferredSettingsPersonRef: target.person_ref,
+      preferredConversationPersonRef: nextConversationRef,
+    });
+    if (shouldReloadHistory) {
+      await loadConversationHistory({ replace: true });
+    }
+    await refreshDashboard({ silent: true });
+    showNotice(`「${source.display_name}」を「${target.display_name}」へ統合しました。`);
+  } catch (error) {
+    showNotice(personErrorMessage(error), true);
+  }
 }
 
 function renderSpeakerEnrollment() {
   const enrollment = state.activeEnrollment || state.audioRuntime?.enrollment;
-  const speaker = selectedConversationSpeaker();
-  const registered = speaker?.registration_status === "registered";
+  const person = selectedSettingsPerson();
+  const voice = person?.voice_registration;
+  const registered = voice?.status === "registered";
   const currentModelId = state.audioRuntime?.model_ids?.speaker_embedding;
   const needsReregistration = registered && Boolean(currentModelId)
-    && speaker.model_id !== currentModelId;
+    && voice.model_id !== currentModelId;
   const startButton = element("start-speaker-enrollment");
   const hasInputLease = webMicrophoneHasLease();
-  const hasSelection = Boolean(selectedConversationDisplayNameId());
+  const hasSelection = Boolean(person?.person_ref);
   element("speaker-registration-status").value = !hasSelection
-    ? "呼ばれ方を選択してください"
+    ? "人物を選択してください"
     : needsReregistration ? "モデル更新のため再登録が必要"
       : registered ? "音声登録済み" : "音声未登録";
   startButton.textContent = registered ? "再登録（3発話）" : "3発話で登録";
@@ -3238,10 +3328,11 @@ function renderSpeakerEnrollment() {
   element("unregister-speaker").disabled = Boolean(enrollment) || !registered;
   element("cancel-speaker-enrollment").disabled = !enrollment
     || enrollment.owner_client_id !== state.clientId;
+  renderPersonMergeControls();
   if (!enrollment) {
     let status = "";
     if (!hasSelection) {
-      status = "呼ばれ方を選択してください";
+      status = "人物を選択してください";
     } else if (!hasInputLease) {
       status = "音声入力が有効になってから話者登録を開始してください";
     } else if (needsReregistration) {
@@ -3263,24 +3354,20 @@ async function startSpeakerEnrollment() {
     showNotice("音声入力が有効になってから話者登録を開始してください。", true);
     return;
   }
-  const displayNameId = selectedConversationDisplayNameId();
-  if (!displayNameId) {
-    showNotice("話者登録する呼ばれ方を選択してください。", true);
+  const person = selectedSettingsPerson();
+  if (!person) {
+    showNotice("話者登録する人物を選択してください。", true);
     return;
   }
-  const speaker = selectedConversationSpeaker();
-  const body = speaker
-    ? { owner_client_id: state.clientId, person_ref: speaker.person_ref }
-    : {
-      owner_client_id: state.clientId,
-      conversation_display_name_id: displayNameId,
-    };
   try {
     state.activeEnrollment = await apiRequest(
       "/ui/api/audio/speaker-enrollments",
       {
         method: "POST",
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          owner_client_id: state.clientId,
+          person_ref: person.person_ref,
+        }),
       },
     );
     renderSpeakerEnrollment();
@@ -3309,21 +3396,21 @@ async function cancelSpeakerEnrollment() {
 }
 
 async function unregisterSpeaker(personRef) {
-  const speaker = state.speakers.find((item) => item.person_ref === personRef);
+  const person = arrayById(state.persons, "person_ref", personRef);
   if (
-    !speaker
-    || !window.confirm(`${speaker.display_name}の音声登録を解除しますか？`)
+    !person
+    || !window.confirm(`${person.display_name}の音声登録を解除しますか？`)
   ) {
     return;
   }
   try {
     await apiRequest(
-      `/ui/api/audio/speakers/${encodeURIComponent(personRef)}/registration`,
+      `/ui/api/persons/${encodeURIComponent(personRef)}/voice-registration`,
       { method: "DELETE" },
     );
-    await refreshSpeakers();
+    await refreshPersons({ preferredSettingsPersonRef: personRef });
   } catch (error) {
-    showNotice(error.message, true);
+    showNotice(personErrorMessage(error), true);
   }
 }
 
@@ -3423,13 +3510,6 @@ function deletePeriodicThoughtTopic() {
 function renderCurrent() {
   const wakePolicy = state.editor.current.wake_policy || {};
   const observations = Array.isArray(wakePolicy.observations) ? wakePolicy.observations : [];
-  setSelectOptions(
-    element("settings-conversation-display-name-select"),
-    state.conversationDisplayNames,
-    "conversation_display_name_id",
-    state.editor.current.selected_conversation_display_name_id,
-  );
-  syncConversationDisplayNameEditFromSelection();
   element("current-thinking-level").value = state.editor.current.thinking_speech_level ?? 5;
   element("current-wake-enabled").checked = wakePolicy.mode === "interval";
   element("current-wake-interval").value = wakePolicy.interval_seconds / 60;
@@ -3555,12 +3635,6 @@ function syncCurrent() {
   state.editor.current.selected_persona_id = state.selectedPersonaId;
   state.editor.current.selected_memory_set_id = state.selectedMemorySetId;
   state.editor.current.selected_model_preset_id = state.selectedModelPresetId;
-  const selectedConversationDisplayNameIdValue =
-    element("settings-conversation-display-name-select").value;
-  if (selectedConversationDisplayNameIdValue) {
-    state.editor.current.selected_conversation_display_name_id =
-      selectedConversationDisplayNameIdValue;
-  }
   state.editor.current.thinking_speech_level = intValue("current-thinking-level", 5);
   let observations = Array.isArray(state.editor.current.wake_policy?.observations)
     ? state.editor.current.wake_policy.observations
@@ -4701,18 +4775,7 @@ function bindEvents() {
     controlAutonomousRun(button.dataset.runAction, button.dataset.runId, button);
   });
   element("conversation-person-select").addEventListener("change", () => {
-    const select = element("conversation-person-select");
-    const input = element("conversation-person-name");
-    select.dataset.touched = "true";
-    applyConversationPersonSelection(select, input);
-    if (select.value === CONVERSATION_PERSON_FREE) {
-      input.focus();
-    }
-  });
-  element("conversation-person-name").addEventListener("input", () => {
-    const select = element("conversation-person-select");
-    select.dataset.touched = "true";
-    persistConversationPersonName(element("conversation-person-name").value);
+    handleConversationPersonSelectionChange();
   });
   element("conversation-person-name").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -4788,26 +4851,21 @@ function bindEvents() {
   });
   element("cancel-speaker-enrollment").addEventListener("click", cancelSpeakerEnrollment);
   element("unregister-speaker").addEventListener("click", () => {
-    const speaker = selectedConversationSpeaker();
-    if (speaker) {
-      unregisterSpeaker(speaker.person_ref);
+    const person = selectedSettingsPerson();
+    if (person) {
+      unregisterSpeaker(person.person_ref);
     }
   });
-  element("settings-conversation-display-name-select").addEventListener("change", () => {
-    syncConversationDisplayNameEditFromSelection();
+  element("settings-person-select").addEventListener("change", () => {
+    syncPersonEditFromSelection();
   });
-  element("add-conversation-display-name").addEventListener(
-    "click",
-    addConversationDisplayName,
-  );
-  element("update-conversation-display-name").addEventListener(
-    "click",
-    updateConversationDisplayName,
-  );
-  element("delete-conversation-display-name").addEventListener(
-    "click",
-    deleteConversationDisplayName,
-  );
+  element("add-person").addEventListener("click", addPerson);
+  element("update-person").addEventListener("click", updatePerson);
+  element("delete-person").addEventListener("click", deletePerson);
+  element("person-merge-source-select").addEventListener("change", () => {
+    renderPersonMergeControls();
+  });
+  element("merge-person").addEventListener("click", mergePerson);
   bindCollectionSelect("persona-select", {
     sync: syncPersona,
     setSelected: (id) => {
@@ -4946,10 +5004,9 @@ async function startApp() {
   // 初回 token 発行後に inspection と event stream を順に開始する。
   initializeClientId();
   bindEvents();
-  loadConversationIdentity();
   await loadIdentity();
-  await loadConversationConfig();
-  await loadConversationHistory();
+  await loadInitialPersons();
+  await loadConversationHistory({ replace: true });
   await loadAvatarSpeech();
   await loadStatus({ silent: true });
   await refreshDashboard({ silent: true });

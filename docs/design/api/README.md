@@ -11,7 +11,8 @@ path、method、認証、request / response、error code はこのフォルダ�
 | [共通ルール.md](共通ルール.md) | 共通ルール、認証、共通エラー |
 | [bootstrapと入力.md](bootstrapと入力.md) | bootstrap、会話入力、`wake` |
 | [event_stream.md](event_stream.md) | `events/stream`、capability binding 提示 |
-| [audio_stream.md](audio_stream.md) | 音声 PCM stream、STT/TTS トグル、話者管理 |
+| [audio_stream.md](audio_stream.md) | 音声 PCM stream、STT/TTS トグル、話者登録セッション |
+| [人物.md](人物.md) | 人物一覧、追加、名前変更、削除、声紋解除、人物統合 |
 | [状態と設定.md](状態と設定.md) | `status`、`config`、設定定義の read / replace / delete |
 | [列挙とinspection.md](列挙とinspection.md) | `catalog`、`docs`、`inspection`、`logs/stream` |
 | [実行連携.md](実行連携.md) | capability 実行要求・結果・state 操作 |

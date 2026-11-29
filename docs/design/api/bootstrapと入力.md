@@ -155,7 +155,7 @@ request:
 - `interaction_context.interaction_ref` は空でない安定参照
 - `interaction_context.speaker_ref` は `person:` で始まり、`participants` に含まれる値
 - `interaction_context.participants` は初期実装では1件だけを受理する
-- `participants[].person_ref` は `person:` で始まる安定参照
+- `participants[].person_ref` は `person:` で始まる安定参照。`memory.db` の `persons` に存在する場合は登録済みの `display_name` を正本として使用し、未登録の場合は音声未登録の人物として `persons` へ自動登録する
 - `participants[].display_name` は敬称を含む完成済みの非空呼び名であり、表示、内部自然文、直接呼称に使用する
 - server は `participants[].display_name` に敬称を追加せず、文字列全体を直接呼称として使用する
 - `participants[].display_name` は人物同一性、対象選択、配送先の根拠に使用しない
