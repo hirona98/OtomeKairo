@@ -226,7 +226,10 @@ server -> client の代表例（capability request 1 件と通知系）:
     "status": "succeeded",
     "media_type": "audio/wav",
     "byte_count": 48236,
-    "error_code": null
+    "error_code": null,
+    "chunk_index": 0,
+    "chunk_count": 2,
+    "is_final": false
   }
 }
 ```
@@ -274,22 +277,22 @@ server -> client の代表例（capability request 1 件と通知系）:
 `assistant_message.data.audio_delivery` と HTTP response の `speech.audio_delivery` は `delivery_id / status / error_code` を持つ。
 `audio_delivery.status` は `queued / disabled / failed` のいずれかとする。
 `queued` のときだけ `delivery_id` を返し、`disabled` のときは `error_code=null`、`failed` のときは `tts_target_unavailable / tts_queue_full` のいずれかを返す。
-`assistant_audio.data` は `delivery_id / destination / cycle_id / source_kind / interaction_ref / recipient_person_refs / status / media_type / byte_count / error_code` を持つ。
+`assistant_audio.data` は `delivery_id / destination / cycle_id / source_kind / interaction_ref / recipient_person_refs / status / media_type / byte_count / error_code / chunk_index / chunk_count / is_final` を持つ。
 `assistant_audio.data.interaction_ref / recipient_person_refs` は対応する `assistant_message` と同じ論理配送形を保持し、周囲への独話では `null / []` とする。
 `assistant_audio.data.destination` は保存設定ではなく、その発話で確定した実際の配送先を表す。保存先が `cocoro_console` でも、発話受付時にCocoroConsoleが未接続でOtomeKairoへ配送する場合は `otomekairo` とする。
-音声合成に成功した場合、server は `status=succeeded / media_type=audio/wav / byte_count>0 / error_code=null` の JSON message と、その直後の1個の binary messageを同じ送信lock内で配送する。
+server は1発話のTTS入力を句読点（`。！？!?`）・改行の文境界で1文ずつのチャンクへ分割し（連続する終端記号と直後の閉じ括弧は同じ文に含め、半角 `!?` は直後がASCII英数字・`_` の場合は区切らない）、FIFO 1 worker で先頭チャンクから順に合成して完了したチャンクから即時配送する。
+チャンクの音声合成に成功した場合、server は `status=succeeded / media_type=audio/wav / byte_count>0 / error_code=null`、`chunk_index`（0始まり）、`chunk_count`（総チャンク数）、`is_final`（最終チャンクのみ `true`）を含む JSON message と、その直後の1個の binary messageを同じ送信lock内で配送する。
 binary message は RIFF/WAVE の PCM 16-bit または IEEE float 32-bit とし、長さを `byte_count` と一致させる。
-音声合成に失敗した場合、server は `status=failed / media_type=null / byte_count=0` の JSON messageだけを送り、`error_code` を `tts_request_failed / tts_response_invalid / tts_response_too_large` のいずれかにする。
-client は `status=succeeded` の `assistant_audio` を受信した場合だけ、直後の binary messageを対応する音声として扱う。
-server は音声合成を timeout 60 秒、FIFO 1 worker、queue 上限32件、WAV上限32 MiBで実行し、再試行とengine fallbackを実行しない。
+チャンクの音声合成に失敗した場合、server は失敗したチャンクについて `status=failed / media_type=null / byte_count=0 / is_final=true` の JSON messageだけを送り、`error_code` を `tts_request_failed / tts_response_invalid / tts_response_too_large` のいずれかにして、同一 `delivery_id` の後続チャンクの合成を打ち切る。
+client は `status=succeeded` の `assistant_audio` を受信した場合だけ、直後の binary messageを対応する音声として扱い、受信順で連続再生する。
+server は音声合成を1チャンクあたり timeout 60 秒、FIFO 1 worker、queue 上限32件、1チャンクのWAV上限32 MiBで実行し、再試行とengine fallbackを実行しない。
 WebSocket送信の期限と切断処理は[共通ルール.md](共通ルール.md#websocket送信境界)を正とする。
 VOICEVOX では `voicevox_config.endpoint_url`（優先）と `secondary_endpoint_url`（サブ、空可）を持つ。
 server は両 endpoint の HTTP 応答を 10 秒間隔で監視し、健全な1つを選んで合成する。両方健全なら常に優先を使う。
-1 delivery 内で合成失敗した endpoint を即 unhealthy にし、**同一 delivery ではもう一方へ掛け直さない**。次の delivery または次のプローブ結果で接続先が切り替わる。
+1 delivery 内の全チャンクは開始時に選択した同一 endpoint を使い、合成失敗した endpoint を即 unhealthy にし、**同一 delivery ではもう一方へ掛け直さない**。次の delivery または次のプローブ結果で接続先が切り替わる。
 サブが空のときは優先だけを使い、ヘルス監視による切替を行わない。
-TTS入力では発話本文先頭の`[face:Joy] / [face:Angry] / [face:Sorrow] / [face:Fun]`を1個だけ除去し、それ以外の文字、空白、改行を保持する。
+TTS入力では発話本文先頭の`[face:Joy] / [face:Angry] / [face:Sorrow] / [face:Fun]`を1個だけ除去したうえで文境界ごとに分割し、文字数による切り詰めを行わない。
 `assistant_message.data.message` の wire からは顔タグを除去しない。チャット UI での表示除去は各 client の責務であり、Web UI は [../integration/WebUI通常画面規約.md](../integration/WebUI通常画面規約.md) を正とする。
-server はTTS入力を文字列長で切り詰めない。
 音声合成失敗は先行する発話本文の成功を取り消さない。
 `conversation_input.data.message_id / cycle_id / created_at / message / interaction_ref / speaker_ref / participant_refs / display_name / source_kind` は必須とする。`utterance_seq` は音声入力時だけ持つ。
 チャット event は保存済み履歴を再送せず、event 発生時に接続・購読中の client だけへ配送する。画像 Data URI は `conversation_input` に含めず、送信元 UI だけがローカル保持して表示する。

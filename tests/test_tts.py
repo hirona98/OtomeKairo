@@ -16,6 +16,7 @@ from otomekairo.tts.provider import (
     TtsProvider,
     TtsProviderError,
     speech_text_for_tts,
+    split_speech_text_for_tts,
 )
 from otomekairo.tts.runtime import TtsRuntime
 
@@ -35,16 +36,20 @@ class _StaticProvider(TtsProvider):
         super().__init__()
         self.audio = audio
         self.received_text: str | None = None
+        self.received_texts: list[str] = []
 
     def _synthesize_voicevox(
         self,
         text: str,
         config: dict,
         deadline: float,
+        *,
+        endpoint: str | None = None,
     ) -> tuple[bytes, str]:
         self.received_text = text
-        endpoint = config["endpoint_url"].strip().rstrip("/")
-        return self.audio, endpoint
+        self.received_texts.append(text)
+        resolved = endpoint if endpoint is not None else config["endpoint_url"].strip().rstrip("/")
+        return self.audio, resolved
 
 
 class _CapturingProvider(TtsProvider):
@@ -152,6 +157,21 @@ class TtsProviderTests(unittest.TestCase):
         self.assertEqual(speech_text_for_tts(" [face:Joy]こんにちは"), " [face:Joy]こんにちは")
         self.assertEqual(speech_text_for_tts("[face:Unknown]こんにちは"), "[face:Unknown]こんにちは")
         self.assertEqual(speech_text_for_tts("途中[face:Joy]です"), "途中[face:Joy]です")
+
+    def test_split_speech_text_splits_by_sentences_and_newlines(self) -> None:
+        self.assertEqual(
+            split_speech_text_for_tts("[face:Joy]こんにちは。今日はいい天気だね！どうする？"),
+            ["こんにちは。", "今日はいい天気だね！", "どうする？"],
+        )
+        self.assertEqual(
+            split_speech_text_for_tts("「おはよう。」って言ってたよ！？\n\nすごいね。。"),
+            ["「おはよう。」", "って言ってたよ！？", "すごいね。。"],
+        )
+        self.assertEqual(
+            split_speech_text_for_tts("https://example.com/a?b=1&c=2 と3.14を見てね。Hello! Next?"),
+            ["https://example.com/a?b=1&c=2 と3.14を見てね。", "Hello!", "Next?"],
+        )
+        self.assertEqual(split_speech_text_for_tts("[face:Joy]   \n  "), [])
 
     def test_provider_accepts_only_supported_wav(self) -> None:
         definition = {
@@ -325,9 +345,167 @@ class TtsRuntimeTests(unittest.TestCase):
         self.assertEqual(event["data"]["byte_count"], len(binary))
         self.assertEqual(event["data"]["media_type"], "audio/wav")
         self.assertEqual(event["data"]["destination"], "browser")
+        self.assertEqual(event["data"]["chunk_index"], 0)
+        self.assertEqual(event["data"]["chunk_count"], 1)
+        self.assertIs(event["data"]["is_final"], True)
         self.assertEqual(
             service._event_stream_registry.binary_client_kinds,
             ["browser"],
+        )
+
+    def test_runtime_streams_sentence_chunks_in_order(self) -> None:
+        definition = deepcopy(build_default_avatar()["tts"])
+        definition["enabled"] = True
+        first_chunk_delivered = threading.Event()
+        allow_second_chunk = threading.Event()
+        all_done = threading.Event()
+
+        class _SteppedProvider(TtsProvider):
+            def __init__(self) -> None:
+                super().__init__()
+                self.received_texts: list[str] = []
+
+            def _synthesize_voicevox(
+                self,
+                text: str,
+                config: dict,
+                deadline: float,
+                *,
+                endpoint: str | None = None,
+            ) -> tuple[bytes, str]:
+                self.received_texts.append(text)
+                if len(self.received_texts) == 2:
+                    assert allow_second_chunk.wait(1.0)
+                resolved = endpoint if endpoint is not None else config["endpoint_url"].strip().rstrip("/")
+                return _pcm16_wav(sample_count=len(self.received_texts) * 8), resolved
+
+        provider = _SteppedProvider()
+        service = _Service(definition)
+        original_send = service._event_stream_registry.send_to_subscribers_with_binary
+
+        def tracked_send(event_type, event, binary, *, client_kind=None):
+            result = original_send(event_type, event, binary, client_kind=client_kind)
+            if event["data"]["chunk_index"] == 0:
+                first_chunk_delivered.set()
+            if event["data"]["is_final"]:
+                all_done.set()
+            return result
+
+        service._event_stream_registry.send_to_subscribers_with_binary = tracked_send
+        runtime = TtsRuntime(service, provider)
+        self.addCleanup(runtime.close)
+
+        reservation = runtime.reserve(
+            cycle_id="cycle:test",
+            source_kind="conversation",
+            interaction_ref="interaction:test",
+            recipient_person_refs=["person:test"],
+            speech_text="[face:Joy]一文目です。二文目です！三文目です？",
+        )
+        runtime.activate(reservation)
+
+        # 2文目の合成完了を待たずに1文目が先に配信されること
+        self.assertTrue(first_chunk_delivered.wait(1.0))
+        self.assertEqual(len(service._event_stream_registry.binary_deliveries), 1)
+        allow_second_chunk.set()
+        self.assertTrue(all_done.wait(1.0))
+
+        deliveries = service._event_stream_registry.binary_deliveries
+        self.assertEqual(len(deliveries), 3)
+        self.assertEqual(provider.received_texts, ["一文目です。", "二文目です！", "三文目です？"])
+        self.assertEqual(
+            [
+                (
+                    event["data"]["delivery_id"],
+                    event["data"]["chunk_index"],
+                    event["data"]["chunk_count"],
+                    event["data"]["is_final"],
+                )
+                for event, _ in deliveries
+            ],
+            [
+                (reservation.summary["delivery_id"], 0, 3, False),
+                (reservation.summary["delivery_id"], 1, 3, False),
+                (reservation.summary["delivery_id"], 2, 3, True),
+            ],
+        )
+
+    def test_runtime_stops_delivery_on_mid_chunk_failure_without_switching_endpoint(self) -> None:
+        definition = deepcopy(build_default_avatar()["tts"])
+        definition["enabled"] = True
+        primary = "http://primary.example:50021"
+        secondary = "http://secondary.example:50021"
+        definition["voicevox_config"]["endpoint_url"] = primary
+        definition["voicevox_config"]["secondary_endpoint_url"] = secondary
+        health = VoicevoxEndpointHealth(interval_seconds=3600, probe_fn=lambda _url: True)
+        self.addCleanup(health.close)
+        health.watch(primary, secondary)
+
+        class _SecondChunkFailProvider(TtsProvider):
+            def __init__(self) -> None:
+                super().__init__(voicevox_endpoint_health=health)
+                self.calls: list[tuple[str, str]] = []
+
+            def _synthesize_voicevox(
+                self,
+                text: str,
+                config: dict,
+                deadline: float,
+                *,
+                endpoint: str | None = None,
+            ) -> tuple[bytes, str]:
+                resolved = endpoint if endpoint is not None else self._resolve_voicevox_endpoint(config)
+                self.calls.append((resolved, text))
+                if len(self.calls) == 2:
+                    health.mark_unhealthy(resolved)
+                    raise TtsProviderError("tts_request_failed", "synthetic mid failure")
+                return _pcm16_wav(), resolved
+
+        provider = _SecondChunkFailProvider()
+        service = _Service(definition)
+        failed_sent = threading.Event()
+        original_send_event = service._event_stream_registry.send_to_subscribers
+
+        def tracked_event(event_type, event, *, client_kind=None):
+            result = original_send_event(event_type, event, client_kind=client_kind)
+            if event["data"]["status"] == "failed":
+                failed_sent.set()
+            return result
+
+        service._event_stream_registry.send_to_subscribers = tracked_event
+        runtime = TtsRuntime(service, provider)
+        self.addCleanup(runtime.close)
+
+        reservation = runtime.reserve(
+            cycle_id="cycle:test",
+            source_kind="conversation",
+            interaction_ref="interaction:test",
+            recipient_person_refs=["person:test"],
+            speech_text="一文目。二文目。三文目。",
+        )
+        runtime.activate(reservation)
+
+        self.assertTrue(failed_sent.wait(1.0))
+        self.assertEqual(len(service._event_stream_registry.binary_deliveries), 1)
+        self.assertEqual(len(service._event_stream_registry.events), 1)
+        failed_event = service._event_stream_registry.events[0]["data"]
+        self.assertEqual(failed_event["status"], "failed")
+        self.assertEqual(failed_event["error_code"], "tts_request_failed")
+        self.assertEqual(failed_event["chunk_index"], 1)
+        self.assertEqual(failed_event["chunk_count"], 3)
+        self.assertIs(failed_event["is_final"], True)
+        # 2文目で打ち切られ3文目は呼ばれないこと、および同一delivery内でsecondaryへ切替ないこと
+        self.assertEqual(
+            provider.calls,
+            [
+                (normalize_endpoint_url(primary), "一文目。"),
+                (normalize_endpoint_url(primary), "二文目。"),
+            ],
+        )
+        # 次のdeliveryではunhealthyになったprimaryではなくsecondaryが選ばれること
+        self.assertEqual(
+            health.select_endpoint(primary, secondary),
+            normalize_endpoint_url(secondary),
         )
 
     def test_runtime_preserves_ambient_delivery_context(self) -> None:

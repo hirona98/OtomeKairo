@@ -17,6 +17,11 @@ TTS_REQUEST_TIMEOUT_SECONDS = 60
 TTS_MAX_AUDIO_BYTES = 32 * 1024 * 1024
 TTS_MEDIA_TYPE = "audio/wav"
 _FACE_TAG = re.compile(r"^\[face:(?:Joy|Angry|Sorrow|Fun)\]")
+# 句読点・感嘆符・疑問符の連続と直後の閉じ括弧を1文の終端として扱う。
+# 半角の ! / ? は URL クエリ等を誤分割しないよう ASCII 英数字・アンダースコアが直後に続く場合は区切らない。
+_SENTENCE_BOUNDARY = re.compile(
+    r"(?:[。！？]+|[!?]+(?![A-Za-z0-9_]))+[」』）)】》〉\"'”’]*"
+)
 
 
 class TtsProviderError(RuntimeError):
@@ -36,13 +41,56 @@ def speech_text_for_tts(value: str) -> str:
     return _FACE_TAG.sub("", value, count=1)
 
 
+def split_speech_text_for_tts(value: str) -> list[str]:
+    # 先頭の既知表情タグを除去し、句読点・感嘆符・疑問符・改行の境界で1文ずつ分割する。
+    normalized = speech_text_for_tts(value)
+    if not normalized.strip():
+        return []
+
+    chunks: list[str] = []
+    for line in normalized.splitlines():
+        if not line.strip():
+            continue
+        cursor = 0
+        for match in _SENTENCE_BOUNDARY.finditer(line):
+            segment = line[cursor : match.end()].strip()
+            if segment:
+                chunks.append(segment)
+            cursor = match.end()
+        tail = line[cursor:].strip()
+        if tail:
+            chunks.append(tail)
+    return chunks
+
+
 class TtsProvider:
     def __init__(self, voicevox_endpoint_health: VoicevoxEndpointHealth | None = None) -> None:
         # runtime から注入する。未指定時は VOICEVOX 選択なし（常に endpoint_url）。
         self._voicevox_endpoint_health = voicevox_endpoint_health
 
-    def synthesize(self, text: str, definition: dict[str, Any]) -> SynthesizedAudio:
-        normalized_text = speech_text_for_tts(text)
+    def select_voicevox_endpoint(self, definition: dict[str, Any]) -> str | None:
+        if definition.get("engine") != "voicevox":
+            return None
+        try:
+            config = definition["voicevox_config"]
+            return self._resolve_voicevox_endpoint(config)
+        except TtsProviderError:
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            raise TtsProviderError(
+                "tts_response_invalid",
+                f"TTS provider configuration is invalid: {type(exc).__name__}",
+            ) from exc
+
+    def synthesize(
+        self,
+        text: str,
+        definition: dict[str, Any],
+        *,
+        strip_face_tag: bool = True,
+        voicevox_endpoint: str | None = None,
+    ) -> SynthesizedAudio:
+        normalized_text = speech_text_for_tts(text) if strip_face_tag else text
         if not normalized_text.strip():
             raise TtsProviderError(
                 "tts_response_invalid",
@@ -58,6 +106,7 @@ class TtsProvider:
                     normalized_text,
                     definition["voicevox_config"],
                     deadline,
+                    endpoint=voicevox_endpoint,
                 )
             elif engine == "style-bert-vits2":
                 audio = self._synthesize_style_bert_vits2(
@@ -104,12 +153,7 @@ class TtsProvider:
         self._validate_wav(audio)
         return SynthesizedAudio(data=audio)
 
-    def _synthesize_voicevox(
-        self,
-        text: str,
-        config: dict[str, Any],
-        deadline: float,
-    ) -> tuple[bytes, str]:
+    def _resolve_voicevox_endpoint(self, config: dict[str, Any]) -> str:
         primary = config["endpoint_url"]
         if not isinstance(primary, str) or not primary.strip():
             raise TtsProviderError(
@@ -128,13 +172,26 @@ class TtsProvider:
                 "VOICEVOX secondary_endpoint_url must be a string.",
             )
         if self._voicevox_endpoint_health is not None:
-            endpoint = self._voicevox_endpoint_health.select_endpoint(primary, secondary)
-        else:
-            endpoint = primary.strip().rstrip("/")
+            return self._voicevox_endpoint_health.select_endpoint(primary, secondary)
+        return primary.strip().rstrip("/")
+
+    def _synthesize_voicevox(
+        self,
+        text: str,
+        config: dict[str, Any],
+        deadline: float,
+        *,
+        endpoint: str | None = None,
+    ) -> tuple[bytes, str]:
+        resolved_endpoint = (
+            endpoint
+            if endpoint is not None
+            else self._resolve_voicevox_endpoint(config)
+        )
         speaker_id = config["speaker_id"]
         try:
             query_url = self._url(
-                endpoint,
+                resolved_endpoint,
                 "/audio_query",
                 {"speaker": speaker_id, "text": text},
             )
@@ -167,7 +224,7 @@ class TtsProvider:
                 )
             query.update(replacements)
             synthesis_url = self._url(
-                endpoint,
+                resolved_endpoint,
                 "/synthesis",
                 {"speaker": speaker_id},
             )
@@ -180,9 +237,9 @@ class TtsProvider:
             )
         except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError):
             if self._voicevox_endpoint_health is not None:
-                self._voicevox_endpoint_health.mark_unhealthy(endpoint)
+                self._voicevox_endpoint_health.mark_unhealthy(resolved_endpoint)
             raise
-        return audio, endpoint
+        return audio, resolved_endpoint
 
     def _synthesize_style_bert_vits2(
         self,
