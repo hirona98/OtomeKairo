@@ -5,12 +5,11 @@ from copy import deepcopy
 from datetime import datetime
 from typing import Any
 
-from otomekairo.memory.actions import COMMITMENT_STATE_VALUES
+from otomekairo.memory.actions import COMMITMENT_STATE_VALUES, TERMINAL_COMMITMENT_STATES
 from otomekairo.memory.utils import clamp_score, merged_cycle_ids, merged_event_ids, parse_iso
 
 
 _ITEM_KEYS = {"memory_unit_id", "evidence_refs", "reason_summary", "commitment_state", "summary_text"}
-TERMINAL_COMMITMENT_STATES = {"done", "cancelled"}
 TERMINAL_COMMITMENT_SALIENCE_CAP = 0.35
 
 

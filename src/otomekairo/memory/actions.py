@@ -51,6 +51,7 @@ PARALLEL_MEMORY_TYPES = {
 SEMANTIC_REFINE_THRESHOLD = 0.9
 SEMANTIC_REFINE_MEMORY_TYPES = {"interpretation"}
 COMMITMENT_STATE_VALUES = {"open", "waiting_confirmation", "on_hold", "done", "cancelled"}
+TERMINAL_COMMITMENT_STATES = {"done", "cancelled"}
 CONFIDENCE_HINT_SCORES = {
     "low": 0.34,
     "medium": 0.66,
@@ -264,7 +265,14 @@ class MemoryActionResolver:
                 pending_memory_units=pending_memory_units,
             )
             for existing in matches:
-                if existing["status"] not in ACTIVE_MEMORY_STATUSES or existing["memory_unit_id"] in resolved_ids:
+                if (
+                    existing["status"] not in ACTIVE_MEMORY_STATUSES
+                    or existing["memory_unit_id"] in resolved_ids
+                    or (
+                        target["memory_type"] == "commitment"
+                        and existing.get("commitment_state") in TERMINAL_COMMITMENT_STATES
+                    )
+                ):
                     continue
                 superseded = self.build_superseded_memory_unit(
                     existing=existing, finished_at=finished_at, event_ids=event_ids, cycle_ids=cycle_ids,
@@ -314,9 +322,20 @@ class MemoryActionResolver:
                 matches=matches,
             )
 
+        # 完了・取消済みの約束は履歴として保持し、新しい約束の候補で上書き再開・置換しない。
+        effective_matches = (
+            [
+                match
+                for match in matches
+                if match.get("commitment_state") not in TERMINAL_COMMITMENT_STATES
+            ]
+            if normalized_candidate["memory_type"] == "commitment"
+            else matches
+        )
+
         # 一致選択
-        same_memory_match = self._same_memory_match(matches, normalized_candidate)
-        primary_match = self._primary_match(matches, normalized_candidate)
+        same_memory_match = self._same_memory_match(effective_matches, normalized_candidate)
+        primary_match = self._primary_match(effective_matches, normalized_candidate)
         # create経路
         if same_memory_match is None and primary_match is None and semantic_refine_match is None:
             return [
@@ -386,7 +405,7 @@ class MemoryActionResolver:
                 event_ids=event_ids,
                 cycle_ids=cycle_ids,
                 candidate=normalized_candidate,
-                matches=matches,
+                matches=effective_matches,
             )
 
         # 条件を満たす意味補助の更新は、object 差による通常の並存より先に採用する。

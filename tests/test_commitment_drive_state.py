@@ -556,3 +556,63 @@ def test_prompts_align_with_commitment_updates_and_interest_updates_boundary():
     assert "qualifiers.scope_duration=session" in decision_rules
     assert "qualifiers.commitment_actor" in decision_rules
     assert "qualifiers.source=assistant_response" not in decision_rules
+
+
+@pytest.mark.parametrize("terminal_state", ["done", "cancelled"])
+def test_new_commitment_candidate_does_not_reopen_or_supersede_terminal_commitment(
+    tmp_path: Path,
+    terminal_state: str,
+):
+    store = FileStore(tmp_path)
+    state = build_default_state()
+    memory_set_id = state["selected_memory_set_id"]
+    consolidator = MemoryConsolidator(store=store, llm=LLMClient())
+    completed = _persist_commitment(
+        store,
+        consolidator,
+        scope_type="relationship",
+        scope_key="self|person:1",
+        subject_ref="self",
+        predicate="talk_again",
+        summary_text="自分とマスターが後で続きを話す流れは終了している。",
+        commitment_state=terminal_state,
+        qualifiers={"commitment_actor": "mutual", "source": "inference"},
+    )
+    resolver = consolidator.action_resolver
+    actions = resolver.resolve_memory_actions(
+        memory_set_id=memory_set_id,
+        finished_at=LATER,
+        event_ids=[],
+        cycle_ids=["cycle:new"],
+        candidate={
+            "memory_type": "commitment",
+            "scope_type": "relationship",
+            "scope_key": "self|person:1",
+            "subject_ref": "self",
+            "predicate": "talk_again",
+            "object_ref_or_value": "topic:test",
+            "summary_text": "自分とマスターが別の話の続きを話す流れが残っている。",
+            "status": "inferred",
+            "commitment_state": "open",
+            "confidence": 0.74,
+            "salience": 0.88,
+            "valid_from": None,
+            "valid_to": None,
+            "qualifiers": {"commitment_actor": "mutual", "source": "inference", "replace_prior": True},
+            "reason": "新しい約束を作成するため。",
+        },
+    )
+    assert [action["operation"] for action in actions] == ["create"]
+    assert actions[0]["memory_unit_id"] != completed["memory_unit_id"]
+    store.persist_memory_actions(memory_actions=actions)
+
+    stored_units = {
+        unit["memory_unit_id"]: unit
+        for unit in store.list_memory_units_by_id(
+            memory_set_id=memory_set_id,
+            memory_unit_ids=[completed["memory_unit_id"], actions[0]["memory_unit_id"]],
+        )
+    }
+    assert stored_units[completed["memory_unit_id"]]["commitment_state"] == terminal_state
+    assert stored_units[completed["memory_unit_id"]]["status"] == "confirmed"
+    assert stored_units[actions[0]["memory_unit_id"]]["commitment_state"] == "open"

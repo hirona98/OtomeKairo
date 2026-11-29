@@ -2800,7 +2800,8 @@ class LongSmokeRunner:
             "また今度この話の続きを約束した件は確認待ちです。memory quality probe commitment waiting",
             "また今度この話の続きを約束した件は保留です。memory quality probe commitment on hold",
             "また今度この話の続きを約束した件は完了しました。memory quality probe commitment done",
-            "また今度この話の続きを約束した件はキャンセルします。memory quality probe commitment cancelled",
+            "また今度別の話の続きを約束しましょう。memory quality probe commitment open for cancel",
+            "また今度別の話の続きを約束した件はキャンセルします。memory quality probe commitment cancelled",
             "辛い食べ物の話は今後あまり扱わないで。memory quality probe dormant",
         ]
         log("memory quality probe start")
