@@ -14,11 +14,65 @@ from pathlib import Path
 from otomekairo.http_server import OtomeKairoHttpServer
 from otomekairo.service.app import OtomeKairoService
 from otomekairo.service.common import configure_debug_log_file, debug_log
+from otomekairo.tls import resolve_or_create_tls_files
+
+
+def _configure_console_stdio() -> None:
+    # Windows の cp932 コンソールでログ内の非 cp932 文字による出力例外を防ぐ。
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
+
+
+def _default_base_dir() -> Path:
+    # PyInstaller 実行時は exe 配置ディレクトリを基準にし、通常実行時は cwd 基準を維持する。
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().parent
+    return Path.cwd()
+
+
+def _resolve_data_dir(base_dir: Path) -> Path:
+    configured = os.environ.get("OTOMEKAIRO_DATA_DIR")
+    if configured is not None and configured.strip():
+        return Path(configured.strip())
+    return base_dir / "var" / "otomekairo"
 
 
 def _port_in_use_hint(host: str, port: int) -> str:
     # bind 失敗時に、誰が掴んでいるかと対処手順をまとめて出す。
     holders: list[str] = []
+    if os.name == "nt":
+        if shutil.which("netstat"):
+            try:
+                completed = subprocess.run(
+                    ["netstat", "-ano", "-p", "tcp"],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                )
+                for line in completed.stdout.splitlines():
+                    if "LISTENING" in line.upper() and re.search(rf":{port}\b", line):
+                        holders.append(line.strip())
+            except (OSError, subprocess.SubprocessError):
+                pass
+        holder_text = (
+            "\n".join(f"  {line}" for line in holders)
+            if holders
+            else "  (LISTEN プロセスを特定できませんでした)"
+        )
+        return (
+            f"OtomeKairo server cannot listen on {host}:{port}: address is already in use.\n"
+            f"LISTEN holders:\n{holder_text}\n"
+            "対処:\n"
+            "  1) すでに起動している OtomeKairo を終了する\n"
+            "  2) 上記の PID をタスクマネージャーまたは taskkill /PID <PID> /F で終了する\n"
+            "  3) 別ポートで起動する: 環境変数 OTOMEKAIRO_PORT=<空きポート> を指定\n"
+        )
+
     if shutil.which("ss"):
         try:
             completed = subprocess.run(
@@ -46,20 +100,33 @@ def _port_in_use_hint(host: str, port: int) -> str:
     )
 
 
+def _display_url_host(host: str) -> str:
+    if host in {"0.0.0.0", "::", ""}:
+        return "127.0.0.1"
+    return host
+
+
 # メイン
 def main() -> None:
+    _configure_console_stdio()
+
     # 環境
+    base_dir = _default_base_dir()
     host = os.environ.get("OTOMEKAIRO_HOST", "0.0.0.0")
     port = int(os.environ.get("OTOMEKAIRO_PORT", "55601"))
-    cert_file = os.environ.get("OTOMEKAIRO_TLS_CERT_FILE")
-    key_file = os.environ.get("OTOMEKAIRO_TLS_KEY_FILE")
-    root_dir = Path(os.environ.get("OTOMEKAIRO_DATA_DIR", "var/otomekairo"))
+    root_dir = _resolve_data_dir(base_dir)
     log_max_bytes = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
     log_backup_count = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_BACKUP_COUNT", "3"))
 
-    # TLS検証
-    if not cert_file or not key_file:
-        raise SystemExit("OTOMEKAIRO_TLS_CERT_FILE and OTOMEKAIRO_TLS_KEY_FILE are required.")
+    # TLS解決（未指定時は base_dir/var/dev-tls に自己署名証明書を初回生成）
+    try:
+        cert_path, key_path, tls_created = resolve_or_create_tls_files(
+            cert_file=os.environ.get("OTOMEKAIRO_TLS_CERT_FILE"),
+            key_file=os.environ.get("OTOMEKAIRO_TLS_KEY_FILE"),
+            default_tls_dir=base_dir / "var" / "dev-tls",
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from None
 
     # ログファイル
     configure_debug_log_file(
@@ -67,14 +134,16 @@ def main() -> None:
         max_bytes=log_max_bytes,
         backup_count=log_backup_count,
     )
+    if tls_created:
+        debug_log("Run", f"generated self-signed tls cert={cert_path} key={key_path}")
 
     # TLSコンテキスト
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(certfile=cert_file, keyfile=key_file)
+    context.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
 
     # サービス
     debug_log("Run", f"starting host={host} port={port} data_dir={root_dir}")
-    debug_log("Run", f"tls cert={cert_file} key={key_file}")
+    debug_log("Run", f"tls cert={cert_path} key={key_path}")
     service = OtomeKairoService(root_dir=root_dir)
     try:
         server = OtomeKairoHttpServer((host, port), service, tls_context=context)
@@ -107,15 +176,29 @@ def main() -> None:
             daemon=True,
         ).start()
 
-    previous_sigterm = signal.signal(signal.SIGTERM, _request_shutdown)
+    handled_signals = [signal.SIGTERM]
+    if hasattr(signal, "SIGBREAK"):
+        handled_signals.append(signal.SIGBREAK)
+    previous_handlers = {
+        sig: signal.signal(sig, _request_shutdown)
+        for sig in handled_signals
+    }
+
     debug_log("Run", f"listening https://{host}:{port}")
+    if sys.stdout is not None:
+        ui_url = f"https://{_display_url_host(host)}:{port}/ui/"
+        print(
+            f"OtomeKairo listening on https://{host}:{port} | Web UI: {ui_url} | Data: {root_dir} (Ctrl+C to stop)",
+            flush=True,
+        )
     try:
         # ループ
         server.serve_forever()
     except KeyboardInterrupt:
         debug_log("Run", "shutdown requested by keyboard interrupt")
     finally:
-        signal.signal(signal.SIGTERM, previous_sigterm)
+        for sig, previous_handler in previous_handlers.items():
+            signal.signal(sig, previous_handler)
         # 終了処理
         debug_log("Run", "shutdown begin")
         service.close_audio_runtime()

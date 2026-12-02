@@ -5,10 +5,13 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import sys
 
 import pytest
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX serial device path connector test")
 
 CONNECTOR = Path(__file__).resolve().parents[1] / "connectors" / "pico_environment"
 sys.path.insert(0, str(CONNECTOR / "src"))

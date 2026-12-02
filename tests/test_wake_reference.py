@@ -140,7 +140,7 @@ class WakeReferenceTests(unittest.TestCase):
     def test_resolves_local_text_reference(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             path = Path(temp_dir) / "snapshot.txt"
-            path.write_text("軽量CVが変化を検出した。\n画面の右側に通知が出ている。", encoding="utf-8")
+            path.write_text("軽量CVが変化を検出した。\n画面の右側に通知が出ている。", encoding="utf-8", newline="\n")
             service = DummyWakeReferenceService()
 
             resolution = service._resolve_wake_reference(

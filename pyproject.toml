@@ -13,13 +13,20 @@ authors = [
   { name = "hirona" }
 ]
 dependencies = [
+  "cryptography>=42.0.0",
   "kaldi-native-fbank>=1.22.3",
   "litellm>=1.0.0",
   "numpy>=2.0.0",
   "onnxruntime>=1.20.0",
   "PyYAML>=6.0.0",
   "pytest>=8.0.0",
-  "sqlite-vec>=0.1.6"
+  "sqlite-vec>=0.1.6",
+  "tzdata>=2024.1; sys_platform == 'win32'"
+]
+
+[project.optional-dependencies]
+windows-build = [
+  "pyinstaller>=6.10.0"
 ]
 
 [project.scripts]
@@ -31,6 +38,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "otomekairo" = ["default_console_motion.json"]
 "otomekairo.audio.model_assets" = ["*.json", "*.md", "*.onnx"]
+"otomekairo.console_docs" = ["*.txt"]
 "otomekairo.web.static" = ["*.html", "*.js", "*.css", "*.txt", "*.ico"]
 
 [tool.pytest.ini_options]

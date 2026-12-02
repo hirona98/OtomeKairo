@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import base64
 import mimetypes
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import unquote, urlparse, urlunparse
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse, urlunparse
+from urllib.request import Request, url2pathname, urlopen
 
 from otomekairo.service.common import ServiceError
 
@@ -183,16 +184,28 @@ class ServiceInputWakeReferenceMixin:
         )
 
     def _read_wake_reference_bytes(self, uri: str) -> tuple[bytes, str | None, str]:
+        if self._is_windows_drive_path(uri):
+            return self._read_wake_reference_file(Path(uri).expanduser())
         parsed = urlparse(uri)
         if parsed.scheme in {"http", "https"}:
             return self._read_wake_reference_url(uri, parsed)
         if parsed.scheme == "file":
             if parsed.netloc not in {"", "localhost"}:
                 raise ServiceError(400, "invalid_wake_reference", "wake reference file URI host is unsupported.")
-            return self._read_wake_reference_file(Path(unquote(parsed.path)))
+            return self._read_wake_reference_file(Path(url2pathname(parsed.path)))
         if parsed.scheme:
             raise ServiceError(400, "invalid_wake_reference", "wake reference URI scheme is unsupported.")
         return self._read_wake_reference_file(Path(uri).expanduser())
+
+    @staticmethod
+    def _is_windows_drive_path(uri: str) -> bool:
+        return (
+            os.name == "nt"
+            and len(uri) >= 2
+            and uri[0].isalpha()
+            and uri[1] == ":"
+            and not uri[2:].startswith("//")
+        )
 
     def _read_wake_reference_url(self, uri: str, parsed: Any) -> tuple[bytes, str | None, str]:
         request = Request(uri, headers={"User-Agent": "OtomeKairo/0.1"})

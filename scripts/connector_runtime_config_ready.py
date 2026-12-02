@@ -10,6 +10,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping
@@ -250,7 +251,7 @@ def _read_config_db_access_token(db_path: Path) -> str:
     if not db_path.is_file():
         return ""
     try:
-        with sqlite3.connect(f"file:{db_path.resolve()}?mode=ro", uri=True) as conn:
+        with closing(sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
             row = conn.execute(
                 """
                 SELECT console_access_token

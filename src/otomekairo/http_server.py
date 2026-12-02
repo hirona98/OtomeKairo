@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import errno
 import json
+import os
+import socket
 import ssl
 import sys
 from importlib import resources
@@ -113,8 +115,13 @@ class ClientDisconnectedError(RuntimeError):
 
 # サーバー
 class OtomeKairoHttpServer(ThreadingHTTPServer):
-    # ソケット再利用
-    allow_reuse_address = True
+    # POSIX では TIME_WAIT 再利用のため有効化。Windows では二重 bind を防ぐため無効化する。
+    allow_reuse_address = os.name != "nt"
+
+    def server_bind(self) -> None:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(
         self,

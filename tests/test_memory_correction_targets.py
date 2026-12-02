@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,7 +21,7 @@ class MemoryCorrectionTargetTests(unittest.TestCase):
             memory_set_id = "memory_set:default"
             old_cycle_id = "cycle:old"
             memory_unit_id = "memory_unit:old"
-            with sqlite3.connect(store.memory_db_path) as conn:
+            with closing(sqlite3.connect(store.memory_db_path)) as conn, conn:
                 for index in range(7):
                     cycle_id = old_cycle_id if index == 0 else f"cycle:later-{index}"
                     stamp = f"2026-09-28T09:0{index}:00+09:00"
@@ -126,7 +127,7 @@ class MemoryCorrectionTargetTests(unittest.TestCase):
 
             # 訂正後は recalled 経由でも直近履歴経由でも古い create を再提示しない。
             revision.update({"revision_id": "revision:corrected", "operation": "correct", "corrects_revision_id": "revision:old"})
-            with sqlite3.connect(store.memory_db_path) as conn:
+            with closing(sqlite3.connect(store.memory_db_path)) as conn, conn:
                 conn.execute(
                     """INSERT INTO revisions
                     (revision_id, memory_set_id, memory_unit_id, occurred_at, operation,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -45,7 +46,7 @@ def _write_skill(root: Path) -> Path:
         "Read materials/echo.md when an exact echo is needed.\n",
         encoding="utf-8",
     )
-    (materials_dir / "echo.md").write_text("Echo reference for tests.\n", encoding="utf-8")
+    (materials_dir / "echo.md").write_text("Echo reference for tests.\n", encoding="utf-8", newline="\n")
     return skill_dir
 
 
@@ -101,7 +102,12 @@ class AgentSkillRegistryTests(unittest.TestCase):
             root.mkdir()
             _write_skill(root)
             linked_root = base / "linked-skills"
-            linked_root.symlink_to(root, target_is_directory=True)
+            try:
+                linked_root.symlink_to(root, target_is_directory=True)
+            except OSError as exc:
+                if os.name == "nt":
+                    self.skipTest(f"symlink creation requires privilege on Windows: {exc}")
+                raise
             definition = _source_definition(linked_root, enabled=True)
 
             with self.assertRaises(AgentSkillError) as raised:

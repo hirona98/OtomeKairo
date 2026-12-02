@@ -1,0 +1,160 @@
+# -*- mode: python ; coding: utf-8 -*-
+from __future__ import annotations
+
+import os
+from importlib import metadata as importlib_metadata
+from pathlib import Path
+
+from PyInstaller.utils.hooks import (
+    collect_all,
+    collect_data_files,
+    collect_dynamic_libs,
+    collect_submodules,
+    copy_metadata,
+)
+
+
+SPEC_DIR = Path(SPECPATH).resolve()
+REPO_ROOT = SPEC_DIR.parents[1]
+SRC_DIR = REPO_ROOT / "src"
+
+datas = []
+binaries = []
+hiddenimports = []
+
+# OtomeKairo 本体リソース（Web UI, ONNX モデル, 既定モーション, console docs）
+datas += collect_data_files("otomekairo")
+hiddenimports += collect_submodules("otomekairo")
+
+# ネイティブ拡張を含む必須パッケージ
+for package_name in ("sqlite_vec", "kaldi_native_fbank"):
+    pkg_datas, pkg_binaries, pkg_hiddenimports = collect_all(package_name)
+    datas += pkg_datas
+    binaries += pkg_binaries
+    hiddenimports += pkg_hiddenimports
+
+# ONNX Runtime（推論ランタイムのみ収集し、不要な量子化・学習補助モジュールは除外）
+datas += collect_data_files("onnxruntime")
+binaries += collect_dynamic_libs("onnxruntime")
+hiddenimports += collect_submodules(
+    "onnxruntime",
+    filter=lambda name: not name.startswith(
+        (
+            "onnxruntime.quantization",
+            "onnxruntime.transformers",
+            "onnxruntime.tools",
+        )
+    ),
+)
+
+# LiteLLM（モデルコスト表・トークナイザデータ・provider 群。completion 経路が proxy 配下の補助モジュールも参照するため全体収集する）
+datas += collect_data_files("litellm")
+hiddenimports += collect_submodules("litellm")
+datas += collect_data_files("tiktoken")
+hiddenimports += collect_submodules("tiktoken_ext")
+
+# HTTPS 通信用のルート証明書バンドルおよび Windows 用タイムゾーンデータ
+datas += collect_data_files("certifi")
+datas += collect_data_files("tzdata")
+
+# importlib.metadata を実行時参照する主要パッケージの dist-info
+for dist_name in (
+    "otomekairo",
+    "litellm",
+    "openai",
+    "httpx",
+    "httpcore",
+    "pydantic",
+    "pydantic-core",
+    "tiktoken",
+    "tokenizers",
+    "huggingface-hub",
+    "jinja2",
+    "cryptography",
+    "PyYAML",
+    "onnxruntime",
+    "sqlite-vec",
+):
+    try:
+        importlib_metadata.distribution(dist_name)
+    except importlib_metadata.PackageNotFoundError:
+        continue
+    datas += copy_metadata(dist_name)
+
+block_cipher = None
+
+a = Analysis(
+    [str(SPEC_DIR / "entrypoint.py")],
+    pathex=[str(SRC_DIR)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=sorted(set(hiddenimports)),
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        "pytest",
+        "_pytest",
+        "py",
+        "tkinter",
+        "_tkinter",
+        "onnxruntime.quantization",
+        "onnxruntime.transformers",
+        "onnxruntime.tools",
+    ],
+    noarchive=False,
+    optimize=0,
+)
+
+# PATH 上の別ソフト（JDK 等）に含まれる古い MSVC ランタイム DLL が混入すると
+# onnxruntime 等が 0xC0000005 でクラッシュするため、System32 の整合したランタイムへ正規化する。
+if os.name == "nt":
+    system32_dir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    msvc_runtime_dlls = {
+        "msvcp140.dll",
+        "msvcp140_1.dll",
+        "msvcp140_2.dll",
+        "vcruntime140.dll",
+        "vcruntime140_1.dll",
+        "concrt140.dll",
+    }
+    normalized_binaries = []
+    for dest_name, src_path, kind in a.binaries:
+        if "\\" not in dest_name and "/" not in dest_name and dest_name.lower() in msvc_runtime_dlls:
+            system_dll = system32_dir / dest_name
+            if not system_dll.is_file():
+                raise RuntimeError(f"Required MSVC runtime DLL not found in System32: {system_dll}")
+            normalized_binaries.append((dest_name, str(system_dll), kind))
+        else:
+            normalized_binaries.append((dest_name, src_path, kind))
+    a.binaries = normalized_binaries
+
+pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="OtomeKairo",
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=True,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="OtomeKairo",
+)

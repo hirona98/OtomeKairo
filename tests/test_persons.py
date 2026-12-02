@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -32,7 +33,7 @@ class PersonsStoreAndMergeTests(unittest.TestCase):
         self.temp_dir.cleanup()
 
     def test_initial_db_versions_and_initial_person_seed(self) -> None:
-        with sqlite3.connect(self.root / "config.db") as conn:
+        with closing(sqlite3.connect(self.root / "config.db")) as conn, conn:
             self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], CURRENT_CONFIG_DB_VERSION)
             tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
             self.assertNotIn("conversation_display_names", tables)
@@ -40,7 +41,7 @@ class PersonsStoreAndMergeTests(unittest.TestCase):
             columns = {row[1] for row in conn.execute("PRAGMA table_info(current_config)")}
             self.assertNotIn("selected_conversation_display_name_id", columns)
 
-        with sqlite3.connect(self.root / "memory.db") as conn:
+        with closing(sqlite3.connect(self.root / "memory.db")) as conn, conn:
             self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], CURRENT_MEMORY_DB_VERSION)
 
         persons = self.service.list_persons(self.token)["persons"]
@@ -406,7 +407,7 @@ class PersonsStoreAndMergeTests(unittest.TestCase):
         self.assertEqual(affects[0]["target_scope_key"], target_ref)
         self.assertEqual(affects[0]["support_count"], 3)
 
-        with sqlite3.connect(self.root / "memory.db") as conn:
+        with closing(sqlite3.connect(self.root / "memory.db")) as conn, conn:
             active_activities = conn.execute(
                 "SELECT actor_ref, activity_label FROM activity_states WHERE status = 'active'"
             ).fetchall()
@@ -468,7 +469,7 @@ class PersonsStoreAndMergeTests(unittest.TestCase):
         self.assertEqual(busy_exc.exception.error_code, "person_merge_busy")
 
         # ジョブ完了後に keep_source で統合成功
-        with sqlite3.connect(self.root / "memory.db") as conn:
+        with closing(sqlite3.connect(self.root / "memory.db")) as conn, conn:
             conn.execute("UPDATE memory_postprocess_jobs SET result_status = 'succeeded'")
         merged = self.service.merge_persons(
             self.token,

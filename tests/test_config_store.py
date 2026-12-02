@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ class ConfigStoreTests(unittest.TestCase):
     def test_config_store_rejects_previous_schema_version(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root_dir = Path(temp_dir)
-            with sqlite3.connect(root_dir / "config.db") as conn:
+            with closing(sqlite3.connect(root_dir / "config.db")) as conn, conn:
                 conn.execute("PRAGMA user_version = 19")
 
             with self.assertRaisesRegex(RuntimeError, "Unsupported config.db schema version: 19"):

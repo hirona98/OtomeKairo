@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -28,6 +29,7 @@ def test_clock_requires_offset_and_refuses_time_reversal():
     assert clock.now() == target
 
 
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="POSIX time.tzset() is unavailable on Windows")
 def test_application_aliases_use_virtual_time_but_timeout_clock_stays_real():
     # A new process is essential: pytest imports application modules during
     # collection, unlike the dedicated verification launcher.
@@ -39,7 +41,8 @@ import time
 sys.path.insert(0, 'scripts')
 from run_virtual_time_conversation import VirtualClock, installed_clock
 os.environ['TZ'] = 'UTC'
-time.tzset()
+if hasattr(time, 'tzset'):
+    time.tzset()
 clock = VirtualClock(datetime.fromisoformat('2026-10-03T09:00:00+09:00'))
 with installed_clock(clock):
     from otomekairo.memory.utils import now_iso, local_datetime
