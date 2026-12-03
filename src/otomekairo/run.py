@@ -9,6 +9,7 @@ import ssl
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 from otomekairo.http_server import OtomeKairoHttpServer
@@ -106,6 +107,31 @@ def _display_url_host(host: str) -> str:
     return host
 
 
+def _start_stdin_eof_shutdown_watcher(on_eof: Callable[[], None]) -> threading.Thread:
+    # 親プロセス側が stdin パイプを閉じた（通常終了または異常終了）際に終了要求を送る。
+    if sys.stdin is None:
+        raise RuntimeError("OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF=1 requires a readable stdin handle.")
+    stdin_fd = sys.stdin.fileno()
+
+    def _watch() -> None:
+        try:
+            while True:
+                chunk = os.read(stdin_fd, 1024)
+                if not chunk:
+                    break
+        except (OSError, ValueError):
+            pass
+        on_eof()
+
+    thread = threading.Thread(
+        target=_watch,
+        name="otomekairo-stdin-eof-watcher",
+        daemon=True,
+    )
+    thread.start()
+    return thread
+
+
 # メイン
 def main() -> None:
     _configure_console_stdio()
@@ -117,6 +143,9 @@ def main() -> None:
     root_dir = _resolve_data_dir(base_dir)
     log_max_bytes = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
     log_backup_count = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_BACKUP_COUNT", "3"))
+    shutdown_on_stdin_eof = os.environ.get("OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF") == "1"
+    if shutdown_on_stdin_eof and sys.stdin is None:
+        raise SystemExit("OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF=1 requires a readable stdin handle.")
 
     # TLS解決（未指定時は base_dir/var/dev-tls に自己署名証明書を初回生成）
     try:
@@ -163,18 +192,27 @@ def main() -> None:
 
     # 起動処理
     shutdown_started = threading.Event()
+    serve_started = threading.Event()
 
-    def _request_shutdown(signum: int, _frame) -> None:
+    def _trigger_shutdown(reason: str) -> None:
         if shutdown_started.is_set():
             return
         shutdown_started.set()
-        signal_name = signal.Signals(signum).name
-        debug_log("Run", f"shutdown requested by signal={signal_name}")
+        debug_log("Run", f"shutdown requested by {reason}")
+
+        def _stop_server() -> None:
+            if serve_started.wait(timeout=5.0):
+                server.shutdown()
+
         threading.Thread(
-            target=server.shutdown,
-            name="otomekairo-signal-shutdown",
+            target=_stop_server,
+            name="otomekairo-shutdown",
             daemon=True,
         ).start()
+
+    def _request_shutdown(signum: int, _frame) -> None:
+        signal_name = signal.Signals(signum).name
+        _trigger_shutdown(f"signal={signal_name}")
 
     handled_signals = [signal.SIGTERM]
     if hasattr(signal, "SIGBREAK"):
@@ -192,8 +230,12 @@ def main() -> None:
             flush=True,
         )
     try:
+        if shutdown_on_stdin_eof:
+            _start_stdin_eof_shutdown_watcher(lambda: _trigger_shutdown("stdin_eof"))
         # ループ
-        server.serve_forever()
+        if not shutdown_started.is_set():
+            serve_started.set()
+            server.serve_forever()
     except KeyboardInterrupt:
         debug_log("Run", "shutdown requested by keyboard interrupt")
     finally:

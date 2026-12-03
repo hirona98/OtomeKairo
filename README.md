@@ -93,6 +93,7 @@ WSL2 側の `.venv` と衝突しないよう、Windows 用スクリプトは `.v
 ```
 
 出力された `OtomeKairo.exe` をそのまま起動すると、実行ファイルと同じディレクトリ配下の `var\dev-tls\` に自己署名 TLS 証明書を初回自動生成し、`var\otomekairo\` をデータ保存先として `https://0.0.0.0:55601` で待ち受ける（`OTOMEKAIRO_HOST` / `OTOMEKAIRO_PORT` / `OTOMEKAIRO_DATA_DIR` / `OTOMEKAIRO_TLS_CERT_FILE` / `OTOMEKAIRO_TLS_KEY_FILE` で上書き可能）。
+また、`CocoroConsole` 等の親プロセスからコンソール非表示で起動・終了管理する場合は、`OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF=1` を指定して `stdin` パイプを接続すると、親プロセスが `stdin` を閉じた時点（または親プロセス終了時）にグレースフルシャットダウンする。
 
 ビルド済みポータブル `.exe` の隔離スモーク検証は次で実行する。
 

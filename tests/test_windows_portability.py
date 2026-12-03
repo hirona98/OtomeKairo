@@ -5,13 +5,14 @@ import os
 import ssl
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from otomekairo.agent_skills import AgentSkillError, validate_agent_skill_source_definition
 from otomekairo.http_server import OtomeKairoHttpServer
-from otomekairo.run import _default_base_dir, _resolve_data_dir
+from otomekairo.run import _default_base_dir, _resolve_data_dir, _start_stdin_eof_shutdown_watcher
 from otomekairo.service.input.wake_reference import ServiceInputWakeReferenceMixin
 from otomekairo.tls import resolve_or_create_tls_files
 
@@ -188,6 +189,38 @@ class WindowsExclusiveBindTests(unittest.TestCase):
             self.assertEqual(raised.exception.errno, errno.EADDRINUSE)
         finally:
             first.server_close()
+
+
+class StdinEofShutdownWatcherTests(unittest.TestCase):
+    def test_triggers_callback_only_after_stdin_pipe_closes(self) -> None:
+        read_fd, write_fd = os.pipe()
+        eof_triggered = threading.Event()
+
+        class _PipeStdin:
+            def fileno(self) -> int:
+                return read_fd
+
+        try:
+            with patch.object(sys, "stdin", _PipeStdin()):
+                watcher = _start_stdin_eof_shutdown_watcher(eof_triggered.set)
+
+            os.write(write_fd, b"keepalive\n")
+            self.assertFalse(eof_triggered.wait(timeout=0.1))
+
+            os.close(write_fd)
+            write_fd = -1
+            self.assertTrue(eof_triggered.wait(timeout=2.0))
+            watcher.join(timeout=2.0)
+            self.assertFalse(watcher.is_alive())
+        finally:
+            if write_fd >= 0:
+                os.close(write_fd)
+            os.close(read_fd)
+
+    def test_rejects_missing_stdin_handle(self) -> None:
+        with patch.object(sys, "stdin", None):
+            with self.assertRaises(RuntimeError):
+                _start_stdin_eof_shutdown_watcher(lambda: None)
 
 
 if __name__ == "__main__":

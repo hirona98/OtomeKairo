@@ -321,6 +321,43 @@ def run_smoke(source_dir: Path) -> None:
             if "shutdown complete" not in log_text:
                 raise RuntimeError(f"Missing 'shutdown complete' in server.log:\n{log_text}")
             print("[OK] graceful shutdown completed cleanly")
+
+            # 10. コンソール非表示 + stdin EOF 監視によるグレースフルシャットダウン
+            stdin_env = dict(env)
+            stdin_env["OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF"] = "1"
+            stdin_creationflags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+            stdin_process = subprocess.Popen(
+                [str(exe_path)],
+                cwd=str(other_cwd),
+                env=stdin_env,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=stdin_creationflags,
+            )
+            try:
+                _wait_until_ready(base_url, stdin_process)
+                assert stdin_process.stdin is not None
+                stdin_process.stdin.close()
+                stdin_stdout, stdin_stderr = stdin_process.communicate(timeout=20)
+                if stdin_process.returncode != 0:
+                    raise RuntimeError(
+                        f"Expected clean stdin-EOF shutdown exit code 0, got {stdin_process.returncode}.\n"
+                        f"stdout:\n{stdin_stdout}\nstderr:\n{stdin_stderr}"
+                    )
+            finally:
+                if stdin_process.poll() is None:
+                    stdin_process.kill()
+                    stdin_process.wait(timeout=10)
+            log_text_after_stdin = (data_dir / "server.log").read_text(encoding="utf-8")
+            if "shutdown requested by stdin_eof" not in log_text_after_stdin:
+                raise RuntimeError(f"Missing 'shutdown requested by stdin_eof' in server.log:\n{log_text_after_stdin}")
+            if log_text_after_stdin.count("shutdown complete") < 2:
+                raise RuntimeError(f"Missing second 'shutdown complete' in server.log:\n{log_text_after_stdin}")
+            print("[OK] stdin-EOF graceful shutdown with CREATE_NO_WINDOW completed cleanly")
         finally:
             if process.poll() is None:
                 process.kill()
