@@ -48,8 +48,12 @@ class DocsApiTests(unittest.TestCase):
         self.assertIn("POST {BASE_URL}/api/wake", response["sections"][0]["body_text"])
         self.assertNotIn("body_markdown", response["sections"][0])
         joined = "\n".join(section["body_text"] for section in response["sections"])
+        self.assertIn("POST {BASE_URL}/api/bootstrap/acquire-console-access-token", joined)
         self.assertNotIn("tok_", joined)
         self.assertNotIn("API_KEY", joined)
+        self.assertNotIn("CocoroNotify", joined)
+        self.assertNotIn("cocoro-box", joined)
+        self.assertNotIn("/tmp/", joined)
 
 
 if __name__ == "__main__":
