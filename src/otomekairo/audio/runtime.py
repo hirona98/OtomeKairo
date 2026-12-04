@@ -707,6 +707,7 @@ class AudioRuntime:
                 console = self._settings["microphone_settings"]["console"]
                 if (
                     console is None
+                    or console["input_device"] is None
                     or console["client_id"] != normalized["client_id"]
                 ):
                     raise ServiceError(

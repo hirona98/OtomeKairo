@@ -223,5 +223,37 @@ class StdinEofShutdownWatcherTests(unittest.TestCase):
                 _start_stdin_eof_shutdown_watcher(lambda: None)
 
 
+class LocalAudioPlatformSupportTests(unittest.TestCase):
+    def test_windows_defaults_to_cocoro_console_and_reports_unsupported_local_audio(self) -> None:
+        from otomekairo.defaults import (
+            allowed_audio_output_destinations,
+            allowed_microphone_input_sources,
+            build_default_state,
+            is_local_audio_supported,
+        )
+
+        with patch("otomekairo.defaults.os.name", "nt"):
+            self.assertFalse(is_local_audio_supported())
+            self.assertEqual(allowed_microphone_input_sources(), ("console_microphone", "web_microphone"))
+            self.assertEqual(allowed_audio_output_destinations(), ("cocoro_console", "browser"))
+            state = build_default_state()
+            self.assertEqual(state["microphone_settings"]["input_source"], "console_microphone")
+            self.assertEqual(state["audio_output_settings"]["destination"], "cocoro_console")
+
+        with patch("otomekairo.defaults.os.name", "posix"):
+            self.assertTrue(is_local_audio_supported())
+            self.assertEqual(
+                allowed_microphone_input_sources(),
+                ("local_microphone", "console_microphone", "web_microphone"),
+            )
+            self.assertEqual(
+                allowed_audio_output_destinations(),
+                ("otomekairo", "cocoro_console", "browser"),
+            )
+            state = build_default_state()
+            self.assertEqual(state["microphone_settings"]["input_source"], "local_microphone")
+            self.assertEqual(state["audio_output_settings"]["destination"], "otomekairo")
+
+
 if __name__ == "__main__":
     unittest.main()

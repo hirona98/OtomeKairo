@@ -7,6 +7,7 @@ import urllib.parse
 import wave
 from copy import deepcopy
 from types import MethodType
+from unittest.mock import patch
 
 from otomekairo.defaults import build_default_avatar
 from otomekairo.event_stream import EventStreamRegistry, ServerWebSocket
@@ -559,33 +560,57 @@ class TtsRuntimeTests(unittest.TestCase):
         )
 
     def test_runtime_uses_otomekairo_when_cocoro_console_is_not_connected(self) -> None:
-        definition = deepcopy(build_default_avatar()["tts"])
-        definition["enabled"] = True
-        service = _Service(
-            definition,
-            destination="cocoro_console",
-            accepted_client_kinds={"otomekairo_audio"},
-        )
-        runtime = TtsRuntime(service, _StaticProvider(_pcm16_wav()))
-        self.addCleanup(runtime.close)
+        with patch("otomekairo.defaults.os.name", "posix"):
+            definition = deepcopy(build_default_avatar()["tts"])
+            definition["enabled"] = True
+            service = _Service(
+                definition,
+                destination="cocoro_console",
+                accepted_client_kinds={"otomekairo_audio"},
+            )
+            runtime = TtsRuntime(service, _StaticProvider(_pcm16_wav()))
+            self.addCleanup(runtime.close)
 
-        reservation = runtime.reserve(
-            cycle_id="cycle:test",
-            source_kind="conversation",
-            interaction_ref="interaction:test",
-            recipient_person_refs=["person:test"],
-            speech_text="テスト",
-        )
-        runtime.activate(reservation)
+            reservation = runtime.reserve(
+                cycle_id="cycle:test",
+                source_kind="conversation",
+                interaction_ref="interaction:test",
+                recipient_person_refs=["person:test"],
+                speech_text="テスト",
+            )
+            runtime.activate(reservation)
 
-        self.assertEqual(reservation.summary["status"], "queued")
-        self.assertTrue(service._event_stream_registry.delivered.wait(1.0))
-        event, _ = service._event_stream_registry.binary_deliveries[0]
-        self.assertEqual(event["data"]["destination"], "otomekairo")
-        self.assertEqual(
-            service._event_stream_registry.binary_client_kinds,
-            ["otomekairo_audio"],
-        )
+            self.assertEqual(reservation.summary["status"], "queued")
+            self.assertTrue(service._event_stream_registry.delivered.wait(1.0))
+            event, _ = service._event_stream_registry.binary_deliveries[0]
+            self.assertEqual(event["data"]["destination"], "otomekairo")
+            self.assertEqual(
+                service._event_stream_registry.binary_client_kinds,
+                ["otomekairo_audio"],
+            )
+
+    def test_runtime_does_not_fallback_to_otomekairo_on_windows(self) -> None:
+        with patch("otomekairo.defaults.os.name", "nt"):
+            definition = deepcopy(build_default_avatar()["tts"])
+            definition["enabled"] = True
+            service = _Service(
+                definition,
+                destination="cocoro_console",
+                accepted_client_kinds={"otomekairo_audio"},
+            )
+            runtime = TtsRuntime(service, _StaticProvider(_pcm16_wav()))
+            self.addCleanup(runtime.close)
+
+            reservation = runtime.reserve(
+                cycle_id="cycle:test",
+                source_kind="conversation",
+                interaction_ref="interaction:test",
+                recipient_person_refs=["person:test"],
+                speech_text="テスト",
+            )
+
+            self.assertEqual(reservation.summary["status"], "failed")
+            self.assertEqual(reservation.summary["error_code"], "tts_target_unavailable")
 
     def test_runtime_reports_unavailable_when_cocoro_console_and_otomekairo_are_absent(self) -> None:
         definition = deepcopy(build_default_avatar()["tts"])

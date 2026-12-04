@@ -4,6 +4,7 @@ from copy import deepcopy
 from typing import Any
 
 from otomekairo.capabilities import capability_manifests
+from otomekairo.defaults import is_local_audio_supported
 from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, drive_persona_key, list_current_drive_states
 from otomekairo.memory.utils import localize_timestamp_fields
 from otomekairo.service.input.source_owner import visual_source_owner
@@ -182,6 +183,7 @@ class ServiceConfigInspectionMixin:
             ),
             "memory_job_in_progress": memory_job_in_progress,
             "visual_daily_in_progress": visual_daily_in_progress,
+            "local_audio_supported": is_local_audio_supported(),
         }
 
     def _build_current_runtime_detail(

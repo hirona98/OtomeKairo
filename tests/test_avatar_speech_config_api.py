@@ -1,6 +1,7 @@
 import threading
 import unittest
 from copy import deepcopy
+from unittest.mock import patch
 
 from otomekairo.defaults import build_default_state
 from otomekairo.service.common import ServiceError
@@ -33,60 +34,88 @@ class DummyService(ServiceConfigMixin):
 
 
 class AvatarSpeechConfigApiTests(unittest.TestCase):
-    def test_default_editor_state_matches_console_settings(self) -> None:
-        service = DummyService()
+    def test_default_editor_state_on_posix_uses_otomekairo_local_audio(self) -> None:
+        with patch("otomekairo.defaults.os.name", "posix"):
+            service = DummyService()
 
-        response = service.get_avatar_speech_editor_state("token")
+            response = service.get_avatar_speech_editor_state("token")
 
-        self.assertEqual(response["selected_avatar_id"], "avatar:default")
-        self.assertEqual(
-            response["microphone_settings"],
-            {
-                "input_source": "local_microphone",
-                "local_input_device": None,
-                "console": None,
-                "vad_probability_threshold": 0.5,
-                "speaker_recognition_threshold": 0.4,
-            },
-        )
-        self.assertEqual(
-            response["audio_output_settings"],
-            {"destination": "otomekairo", "local_output_device": None},
-        )
-        avatar = response["avatars"][0]
-        self.assertEqual(
-            set(avatar),
-            {"avatar_id", "display_name", "stt", "tts"},
-        )
-        self.assertEqual(avatar["tts"]["engine"], "voicevox")
-        self.assertEqual(
-            set(avatar["tts"]),
-            {
-                "enabled",
-                "engine",
-                "voicevox_config",
-                "style_bert_vits2_config",
-                "aivis_cloud_config",
-            },
-        )
-        self.assertEqual(
-            avatar["tts"]["voicevox_config"]["secondary_endpoint_url"],
-            "",
-        )
-        self.assertIn("endpoint_url", avatar["tts"]["voicevox_config"])
-        self.assertEqual(avatar["stt"]["engine"], "amivoice")
-        self.assertEqual(
-            set(avatar["stt"]),
-            {"enabled", "engine", "profile_id", "api_key"},
-        )
-        self.assertNotIn("wake_words", avatar["stt"])
-        self.assertNotIn("language", avatar["stt"])
-        self.assertIn("assist_text", avatar["tts"]["style_bert_vits2_config"])
-        self.assertEqual(
-            avatar["tts"]["aivis_cloud_config"]["output_format"],
-            "wav",
-        )
-        self.assertEqual(service.store.events, [])
+            self.assertEqual(response["selected_avatar_id"], "avatar:default")
+            self.assertEqual(
+                response["microphone_settings"],
+                {
+                    "input_source": "local_microphone",
+                    "local_input_device": None,
+                    "console": None,
+                    "vad_probability_threshold": 0.5,
+                    "speaker_recognition_threshold": 0.4,
+                },
+            )
+            self.assertEqual(
+                response["audio_output_settings"],
+                {"destination": "otomekairo", "local_output_device": None},
+            )
+            avatar = response["avatars"][0]
+            self.assertEqual(
+                set(avatar),
+                {"avatar_id", "display_name", "stt", "tts"},
+            )
+            self.assertEqual(avatar["tts"]["engine"], "voicevox")
+            self.assertEqual(
+                set(avatar["tts"]),
+                {
+                    "enabled",
+                    "engine",
+                    "voicevox_config",
+                    "style_bert_vits2_config",
+                    "aivis_cloud_config",
+                },
+            )
+            self.assertEqual(
+                avatar["tts"]["voicevox_config"]["secondary_endpoint_url"],
+                "",
+            )
+            self.assertIn("endpoint_url", avatar["tts"]["voicevox_config"])
+            self.assertEqual(avatar["stt"]["engine"], "amivoice")
+            self.assertEqual(
+                set(avatar["stt"]),
+                {"enabled", "engine", "profile_id", "api_key"},
+            )
+            self.assertNotIn("wake_words", avatar["stt"])
+            self.assertNotIn("language", avatar["stt"])
+            self.assertIn("assist_text", avatar["tts"]["style_bert_vits2_config"])
+            self.assertEqual(
+                avatar["tts"]["aivis_cloud_config"]["output_format"],
+                "wav",
+            )
+            self.assertEqual(service.store.events, [])
+
+    def test_default_editor_state_on_windows_uses_cocoro_console_and_rejects_local_audio(self) -> None:
+        with patch("otomekairo.defaults.os.name", "nt"):
+            service = DummyService()
+
+            response = service.get_avatar_speech_editor_state("token")
+
+            self.assertEqual(response["microphone_settings"]["input_source"], "console_microphone")
+            self.assertIsNone(response["microphone_settings"]["console"])
+            self.assertEqual(response["audio_output_settings"]["destination"], "cocoro_console")
+
+            # デバイス未選択の初期状態のまま保存できること
+            saved = service.replace_avatar_speech_editor_state("token", deepcopy(response))
+            self.assertEqual(saved, response)
+
+            # Windows では OtomeKairo ローカルマイク / ローカル出力を拒否すること
+            local_mic = deepcopy(response)
+            local_mic["microphone_settings"]["input_source"] = "local_microphone"
+            with self.assertRaises(ServiceError) as mic_raised:
+                service.replace_avatar_speech_editor_state("token", local_mic)
+            self.assertEqual(mic_raised.exception.error_code, "invalid_microphone_settings")
+
+            local_output = deepcopy(response)
+            local_output["audio_output_settings"]["destination"] = "otomekairo"
+            with self.assertRaises(ServiceError) as out_raised:
+                service.replace_avatar_speech_editor_state("token", local_output)
+            self.assertEqual(out_raised.exception.error_code, "invalid_audio_output_settings")
 
     def test_public_read_masks_stt_and_tts_api_keys(self) -> None:
         service = DummyService()
@@ -177,8 +206,29 @@ class AvatarSpeechConfigApiTests(unittest.TestCase):
 
     def test_local_microphone_accepts_console_without_windows_device(self) -> None:
         # ローカルマイク設定はWindows入力deviceと独立して保存する。
+        with patch("otomekairo.defaults.os.name", "posix"):
+            service = DummyService()
+            definition = service.get_avatar_speech_editor_state("token")
+            definition["microphone_settings"]["console"] = {
+                "client_id": "console-main",
+                "input_device": None,
+            }
+
+            response = service.replace_avatar_speech_editor_state("token", definition)
+
+            self.assertEqual(
+                response["microphone_settings"]["console"],
+                {
+                    "client_id": "console-main",
+                    "input_device": None,
+                },
+            )
+
+    def test_console_microphone_accepts_unselected_device(self) -> None:
+        # CocoroConsole マイク選択中でもデバイス未選択のまま設定を保存できること。
         service = DummyService()
         definition = service.get_avatar_speech_editor_state("token")
+        definition["microphone_settings"]["input_source"] = "console_microphone"
         definition["microphone_settings"]["console"] = {
             "client_id": "console-main",
             "input_device": None,
@@ -186,12 +236,10 @@ class AvatarSpeechConfigApiTests(unittest.TestCase):
 
         response = service.replace_avatar_speech_editor_state("token", definition)
 
+        self.assertEqual(response["microphone_settings"]["input_source"], "console_microphone")
         self.assertEqual(
             response["microphone_settings"]["console"],
-            {
-                "client_id": "console-main",
-                "input_device": None,
-            },
+            {"client_id": "console-main", "input_device": None},
         )
 
     def test_web_microphone_is_saved_without_server_device(self) -> None:
@@ -245,22 +293,6 @@ class AvatarSpeechConfigApiTests(unittest.TestCase):
                 "invalid audio output",
                 invalid_audio_output,
                 "invalid_audio_output_settings",
-            )
-        )
-
-        console_without_device = deepcopy(original)
-        console_without_device["microphone_settings"]["input_source"] = (
-            "console_microphone"
-        )
-        console_without_device["microphone_settings"]["console"] = {
-            "client_id": "console-main",
-            "input_device": None,
-        }
-        cases.append(
-            (
-                "console microphone without device",
-                console_without_device,
-                "invalid_microphone_settings",
             )
         )
 

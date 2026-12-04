@@ -50,6 +50,7 @@ class ControlSocket:
 def audio_runtime(tmp_path, monkeypatch):
     service = OtomeKairoService(tmp_path)
     runtime = service._audio_runtime
+    runtime._settings["microphone_settings"]["input_source"] = "local_microphone"
     monkeypatch.setattr(runtime, "_publish_state", Mock())
     monkeypatch.setattr(runtime, "_evaluate_pause_reason_locked", lambda connection: None)
     monkeypatch.setattr(runtime, "_evaluate_conversation_input_blocked_reason_locked", lambda: None)

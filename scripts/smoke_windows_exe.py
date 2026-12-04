@@ -187,6 +187,15 @@ def run_smoke(source_dir: Path) -> None:
             print("[OK] /api/docs resource loaded from bundled package")
 
             # 5. AudioModelRuntime (onnxruntime + kaldi_native_fbank + numpy + ONNX models)
+            status_data = _http_json(f"{base_url}/api/status", token=token)
+            if status_data.get("runtime_summary", {}).get("local_audio_supported") is not False:
+                raise RuntimeError(f"Expected local_audio_supported=False on Windows exe: {status_data}")
+            avatar_speech = _http_json(f"{base_url}/api/config/avatar-speech/editor-state", token=token)
+            if (
+                avatar_speech.get("microphone_settings", {}).get("input_source") != "console_microphone"
+                or avatar_speech.get("audio_output_settings", {}).get("destination") != "cocoro_console"
+            ):
+                raise RuntimeError(f"Unexpected Windows default audio settings: {avatar_speech}")
             audio_state = _http_json(f"{base_url}/api/audio/input-state", token=token)
             startup_log = (data_dir / "server.log").read_text(encoding="utf-8")
             if (
