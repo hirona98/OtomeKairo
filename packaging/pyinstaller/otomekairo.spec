@@ -109,6 +109,26 @@ a = Analysis(
 # PATH 上の別ソフト（JDK 等）に含まれる古い MSVC ランタイム DLL が混入すると
 # onnxruntime 等が 0xC0000005 でクラッシュするため、System32 の整合したランタイムへ正規化する。
 if os.name == "nt":
+    import pefile
+
+    debug_dlls = {b"dbgcore.dll", b"dbghelp.dll"}
+    import_directories = [
+        pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+        pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
+    ]
+    for dest_name, src_path, _ in a.binaries:
+        dest_path = Path(dest_name)
+        if dest_path.name.lower().encode() in debug_dlls:
+            raise RuntimeError(f"配布できないデバッグ DLL を検出しました: {dest_name}")
+        if dest_path.parts[0] != "onnxruntime":
+            continue
+        with pefile.PE(src_path, fast_load=True) as binary:
+            binary.parse_data_directories(directories=import_directories)
+            imports = getattr(binary, "DIRECTORY_ENTRY_IMPORT", [])
+            imports += getattr(binary, "DIRECTORY_ENTRY_DELAY_IMPORT", [])
+        if any(entry.dll.lower() in debug_dlls for entry in imports):
+            raise RuntimeError(f"デバッグ DLL 依存を外した ONNX Runtime wheel が必要です: {dest_name}")
+
     system32_dir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     msvc_runtime_dlls = {
         "msvcp140.dll",

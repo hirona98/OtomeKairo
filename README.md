@@ -80,10 +80,18 @@ WSL2 側の `.venv` と衝突しないよう、Windows 用スクリプトは `.v
 
 ### PyInstaller ビルドと配布出力
 
-次のバッチまたは PowerShell スクリプトを実行すると、必要に応じて `.venv-win` を準備したうえで PyInstaller（`packaging/pyinstaller/otomekairo.spec`）でビルドし、既定の出力先 `..\..\Pulish\CocoroAI\OtomeKairo`（標準配置では `D:\AliceEncoder\PartnerAI\Pulish\CocoroAI\OtomeKairo`）へ出力する。
+Windows の配布版は `dbghelp.dll` と `dbgcore.dll` に依存しない ONNX Runtime wheel を使う。配布ビルドは PyInstaller の収録結果と ONNX Runtime バイナリのインポートを検査する。
+
+ONNX Runtime 1.32.0 のコミット `fab30a46491a40f5e4c968b80e8a59acbbb91b53` に [配布用パッチ](packaging/pyinstaller/onnxruntime-v1.32.0-no-dbghelp.patch) を適用する。ソースとサブモジュールを取得した状態で、Visual Studio 2022、CMake、Windows SDK と配布ビルドに使う Python を用いて wheel をビルドする。ビルド用 Python には ONNX Runtime の `requirements.txt`、`setuptools`、`wheel` をインストールする。
 
 ```powershell
-.\scripts\build_windows_exe.bat
+python tools/ci_build/build.py --build_dir build/Windows --config Release --cmake_generator 'Visual Studio 17 2022' --skip_submodule_sync --skip_tests --skip_pip_install --disable_memleak_checker --build_wheel --build_shared_lib --parallel 6 --cmake_extra_defines onnxruntime_BUILD_UNIT_TESTS=OFF
+```
+
+生成された wheel は `build/Windows/Release/Release/dist` に置かれる。OtomeKairo の配布ビルドでは初回にその wheel を指定する。スクリプトは `.venv-win` を準備し、PyInstaller でビルドして既定の出力先 `..\..\Pulish\CocoroAI\OtomeKairo` に出力する。
+
+```powershell
+.\scripts\build_windows_exe.bat -OnnxRuntimeWheel 'C:\path\to\onnxruntime-1.32.0-cp312-cp312-win_amd64.whl'
 ```
 
 任意の出力先へ出す場合や出力先の既存 `var\` も含めて初期化する場合は PowerShell スクリプトにパラメータを渡す。

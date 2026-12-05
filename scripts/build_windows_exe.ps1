@@ -9,6 +9,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputDir,
+    [string]$OnnxRuntimeWheel,
     [switch]$SetupVenv,
     [switch]$ForceInstall,
     [switch]$CleanData
@@ -20,6 +21,7 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = (Resolve-Path (Join-Path $scriptDir "..")).Path
 $venvDir = Join-Path $repoRoot ".venv-win"
+$venvPython = Join-Path $venvDir "Scripts\python.exe"
 $pyinstallerExe = Join-Path $venvDir "Scripts\pyinstaller.exe"
 $specFile = Join-Path $repoRoot "packaging\pyinstaller\otomekairo.spec"
 $distRoot = Join-Path $repoRoot "dist"
@@ -46,6 +48,17 @@ if ($SetupVenv.IsPresent -or $ForceInstall.IsPresent) {
 
 if (-not (Test-Path $pyinstallerExe)) {
     throw "PyInstaller was not found in .venv-win. Run .\scripts\setup_windows_venv.ps1 (or pass -SetupVenv) first."
+}
+
+if ($OnnxRuntimeWheel) {
+    $wheel = (Resolve-Path -LiteralPath $OnnxRuntimeWheel).Path
+    if ([IO.Path]::GetFileName($wheel) -notlike "onnxruntime-*-win_amd64.whl") {
+        throw "ONNX Runtime の Windows x64 用 wheel を指定してください。"
+    }
+    & $venvPython -m pip install --force-reinstall --no-deps $wheel
+    if ($LASTEXITCODE -ne 0) {
+        throw "ONNX Runtime の wheel をインストールできませんでした。"
+    }
 }
 
 Write-Host "Building OtomeKairo portable executable (--onedir)..." -ForegroundColor Cyan

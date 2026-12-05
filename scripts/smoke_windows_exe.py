@@ -210,6 +210,8 @@ def run_smoke(source_dir: Path) -> None:
 
             # 6. Mock conversation + sqlite-vec memory postprocess
             editor_state = _http_json(f"{base_url}/api/config/editor-state", token=token)
+            for persona in editor_state["personas"]:
+                persona["wake_words"] = []
             for preset in editor_state["model_presets"]:
                 preset["model"] = "mock/smoke"
             for memory_set in editor_state["memory_sets"]:

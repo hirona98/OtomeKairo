@@ -1,0 +1,49 @@
+diff --git a/cmake/external/abseil-cpp.cmake b/cmake/external/abseil-cpp.cmake
+index cbdced4..820f7ae 100644
+--- a/cmake/external/abseil-cpp.cmake
++++ b/cmake/external/abseil-cpp.cmake
+@@ -61,6 +61,10 @@ if (GDK_PLATFORM)
+   # to only include partitions that are known to support it (e.g. DESKTOP). As a workaround we
+   # tell Abseil to pretend we're building an APP.
+   target_compile_definitions(absl_symbolize PRIVATE WINAPI_FAMILY=WINAPI_FAMILY_DESKTOP_APP)
++elseif (MSVC AND WIN32)
++  # Windows のシンボル解決を無効化し、DbgHelp へのリンクを外す。
++  get_target_property(ort_absl_symbolize_target absl::symbolize ALIASED_TARGET)
++  target_compile_definitions(${ort_absl_symbolize_target} PRIVATE WINAPI_FAMILY=WINAPI_FAMILY_PC_APP)
+ endif()
+ 
+ # TODO: since multiple ORT's dependencies depend on Abseil, the list below would vary from version to version.
+diff --git a/cmake/onnxruntime_common.cmake b/cmake/onnxruntime_common.cmake
+index 6fbe650..b1d5d6c 100644
+--- a/cmake/onnxruntime_common.cmake
++++ b/cmake/onnxruntime_common.cmake
+@@ -37,8 +37,6 @@ if(WIN32)
+     list(APPEND onnxruntime_common_src_patterns
+          "${ONNXRUNTIME_ROOT}/core/platform/windows/debug_alloc.cc"
+          "${ONNXRUNTIME_ROOT}/core/platform/windows/debug_alloc.h"
+-         "${ONNXRUNTIME_ROOT}/core/platform/windows/dll_load_error.cc"
+-         "${ONNXRUNTIME_ROOT}/core/platform/windows/dll_load_error.h"
+          "${ONNXRUNTIME_ROOT}/core/platform/windows/env_time.cc"
+          "${ONNXRUNTIME_ROOT}/core/platform/windows/env.cc"
+          "${ONNXRUNTIME_ROOT}/core/platform/windows/env.h"
+diff --git a/onnxruntime/core/platform/windows/env.cc b/onnxruntime/core/platform/windows/env.cc
+index 68bed62..56c2f47 100644
+--- a/onnxruntime/core/platform/windows/env.cc
++++ b/onnxruntime/core/platform/windows/env.cc
+@@ -43,7 +43,6 @@ limitations under the License.
+ #include <wil/Resource.h>
+ 
+ #include "core/platform/path_lib.h"  // for LoopDir()
+-#include "core/platform/windows/dll_load_error.h"
+ 
+ EXTERN_C IMAGE_DOS_HEADER __ImageBase;
+ 
+@@ -1050,7 +1049,7 @@ Status WindowsEnv::LoadDynamicLibrary(const PathString& wlibrary_filename, bool
+     s.erase(std::remove(s.begin(), s.end(), L'\r'), s.end());
+     s.erase(std::remove(s.begin(), s.end(), L'\n'), s.end());
+     std::wostringstream oss;
+-    oss << DetermineLoadLibraryError(wlibrary_filename.c_str(), LOAD_WITH_ALTERED_SEARCH_PATH)
++    oss << L"Error loading \"" << wlibrary_filename << L"\""
+         << L" (Error " << error_code << ": \"" << s.c_str() << "\")";
+     std::wstring errmsg = oss.str();
+     common::Status status(common::ONNXRUNTIME, common::FAIL, ToUTF8String(errmsg));
