@@ -50,15 +50,16 @@ if (-not (Test-Path $pyinstallerExe)) {
     throw "PyInstaller was not found in .venv-win. Run .\scripts\setup_windows_venv.ps1 (or pass -SetupVenv) first."
 }
 
-if ($OnnxRuntimeWheel) {
-    $wheel = (Resolve-Path -LiteralPath $OnnxRuntimeWheel).Path
-    if ([IO.Path]::GetFileName($wheel) -notlike "onnxruntime-*-win_amd64.whl") {
-        throw "ONNX Runtime の Windows x64 用 wheel を指定してください。"
-    }
-    & $venvPython -m pip install --force-reinstall --no-deps $wheel
-    if ($LASTEXITCODE -ne 0) {
-        throw "ONNX Runtime の wheel をインストールできませんでした。"
-    }
+if (-not $OnnxRuntimeWheel) {
+    $OnnxRuntimeWheel = Join-Path $repoRoot "packaging\pyinstaller\onnxruntime-1.32.0-cp312-cp312-win_amd64.whl"
+}
+$wheel = (Resolve-Path -LiteralPath $OnnxRuntimeWheel).Path
+if ([IO.Path]::GetFileName($wheel) -notlike "onnxruntime-*-win_amd64.whl") {
+    throw "ONNX Runtime の Windows x64 用 wheel を指定してください。"
+}
+& $venvPython -m pip install --force-reinstall --no-deps $wheel
+if ($LASTEXITCODE -ne 0) {
+    throw "ONNX Runtime の wheel をインストールできませんでした。"
 }
 
 Write-Host "Building OtomeKairo portable executable (--onedir)..." -ForegroundColor Cyan
