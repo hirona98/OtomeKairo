@@ -115,8 +115,6 @@ a.datas = [
     )
 ]
 
-# PATH 上の別ソフト（JDK 等）に含まれる古い MSVC ランタイム DLL が混入すると
-# onnxruntime 等が 0xC0000005 でクラッシュするため、System32 の整合したランタイムへ正規化する。
 if os.name == "nt":
     import pefile
 
@@ -138,6 +136,8 @@ if os.name == "nt":
         if any(entry.dll.lower() in debug_dlls for entry in imports):
             raise RuntimeError(f"デバッグ DLL 依存を外した ONNX Runtime wheel が必要です: {dest_name}")
 
+    # PATH 上の別ソフトから古い Visual C++ ランタイムが混入するとクラッシュするため、
+    # 同梱対象は System32 の整合したランタイムへ正規化する。
     system32_dir = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
     msvc_runtime_dlls = {
         "msvcp140.dll",
@@ -149,7 +149,14 @@ if os.name == "nt":
     }
     normalized_binaries = []
     for dest_name, src_path, kind in a.binaries:
-        if "\\" not in dest_name and "/" not in dest_name and dest_name.lower() in msvc_runtime_dlls:
+        dest_path = Path(dest_name)
+        dll_name = dest_path.name.lower()
+        # Windows 10/11 が提供する Universal CRT を使用する。
+        if dll_name == "ucrtbase.dll" or (
+            dll_name.startswith("api-ms-win-crt-") and dll_name.endswith(".dll")
+        ):
+            continue
+        if dest_path.parent == Path(".") and dll_name in msvc_runtime_dlls:
             system_dll = system32_dir / dest_name
             if not system_dll.is_file():
                 raise RuntimeError(f"Required MSVC runtime DLL not found in System32: {system_dll}")

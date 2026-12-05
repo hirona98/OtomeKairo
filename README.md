@@ -81,6 +81,7 @@ WSL2 側の `.venv` と衝突しないよう、Windows 用スクリプトは `.v
 ### PyInstaller ビルドと配布出力
 
 Windows の配布版は `dbghelp.dll` と `dbgcore.dll` に依存しない ONNX Runtime wheel を使う。配布ビルドは PyInstaller の収録結果と ONNX Runtime バイナリのインポートを検査する。
+Universal CRT は Windows 10/11 が提供するものを使用する。
 リポジトリには Python 3.12・Windows x64 用の検証済み wheel を同梱する。バッチは `.venv-win` を作り直した場合もこの wheel を自動でインストールし、PyInstaller でビルドして既定の出力先 `..\..\Pulish\CocoroAI\OtomeKairo` に出力する。
 
 ```powershell
