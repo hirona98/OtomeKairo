@@ -583,7 +583,7 @@
                     <button type="button" class="danger-button" id="merge-person">選択中の人物へ統合</button>
                   </div>
                 </div>
-                <p class="field-hint field-hint-indent">誤って別人物に分かれた記憶・会話履歴・外部アカウント・声紋を、上で選択中の人物へまとめます。統合元は一覧から削除され、元に戻せません。</p>
+                <p class="field-hint field-hint-indent">人物ごとにプロフィールを記録しています。誤って別人物に分かれた記憶・会話履歴・声紋をパネル上部で選択中の人物へまとめます。統合元は一覧から削除され元に戻せません。</p>
               </div>
             </fieldset>
           </section>
@@ -713,8 +713,9 @@
               </div>
               <div class="setting-row">
                 <label for="desktop-capture-exclude-patterns">スキップタイトルパターン:</label>
-                <textarea id="desktop-capture-exclude-patterns" rows="8" spellcheck="false"></textarea>
+                <textarea id="desktop-capture-exclude-patterns" rows="8" spellcheck="false" aria-describedby="desktop-capture-exclude-patterns-hint"></textarea>
               </div>
+              <p class="field-hint field-hint-indent" id="desktop-capture-exclude-patterns-hint">取得範囲がアクティブウインドウの場合に有効です</p>
             </div>
           </section>
 
@@ -990,6 +991,7 @@
           </section>
 
           <section class="tab-page" data-page="camera">
+            <p class="field-hint">GitHub版のみ使用可能</p>
             <div class="selector-row">
               <select id="camera-select"></select>
               <button type="button" data-action="add-camera">追加</button>
@@ -1068,6 +1070,7 @@
           </section>
 
           <section class="tab-page" data-page="sensor">
+            <p class="field-hint">GitHub版のみ使用可能</p>
             <p id="sensor-source-missing" class="field-hint" hidden>センサーが登録されていません。</p>
             <fieldset id="sensor-source-settings" class="settings-group">
               <legend>センサー共通の取得設定</legend>
@@ -1085,6 +1088,7 @@
           </section>
 
           <section class="tab-page" data-page="mcp">
+            <p class="field-hint">GitHub版のみ使用可能</p>
             <div class="selector-row">
               <select id="mcp-select"></select>
               <button type="button" data-action="add-mcp">追加</button>
@@ -1199,6 +1203,7 @@
           </section>
 
           <section class="tab-page" data-page="pre-send-check">
+            <p class="field-hint">GitHub版のみ使用可能</p>
             <fieldset class="settings-group">
               <legend>チェック対象のMCP Server</legend>
               <div class="settings-list">

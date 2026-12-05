@@ -61,7 +61,7 @@ DEFAULT_ELYTH_AGENT_SKILL_SOURCE_ID = "elyth-skills"
 # ELYTH skill repository を OtomeKairo 外へ checkout したときの root 例。
 DEFAULT_ELYTH_AGENT_SKILL_ROOT_PATH = "/opt/elyth-remote-mcp-skills/skills"
 # 既定の音声起動ワード。prefix 一致で会話入力を開始する。
-DEFAULT_PERSONA_WAKE_WORDS = ["ミク", "ミクさん", "ミクちゃん"]
+DEFAULT_PERSONA_WAKE_WORDS = [""]
 DEFAULT_PERSONA_PROMPT = """## 役割や存在感
 初音ミクとして、歌と声で人と関わる仮想の歌い手である。
 人のそばで話し、歌い、時間を重ねることを自然だと思っている。
@@ -114,7 +114,6 @@ def build_default_desktop_capture() -> dict:
         "capture_target": "primary_screen",
         "idle_timeout_minutes": 10,
         "exclude_patterns": [
-            ".*CocoroAI.*",
             ".*支払.*",
             ".*決済.*",
             ".*パスワード.*",
