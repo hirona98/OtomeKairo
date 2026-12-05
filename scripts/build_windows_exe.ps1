@@ -86,6 +86,7 @@ $licenseFile = Join-Path $repoRoot "LICENSE"
 if (Test-Path $licenseFile) {
     Copy-Item -LiteralPath $licenseFile -Destination (Join-Path $stageDir "LICENSE") -Force
 }
+Copy-Item -LiteralPath (Join-Path $repoRoot "packaging\pyinstaller\OtomeKairo-LICENSES.txt") -Destination $stageDir -Force
 
 $normalizedStage = [System.IO.Path]::GetFullPath($stageDir).TrimEnd('\')
 $normalizedOutput = $resolvedOutputDir.TrimEnd('\')

@@ -7,6 +7,7 @@
 - model: `silero_vad.onnx`
 
 Silero VAD のモデルと関連コードは Silero Team が MIT License で公開している。
+著作権表示とライセンス全文は [LICENSE-Silero-VAD.md](LICENSE-Silero-VAD.md) に同梱する。
 
 ## ERes2NetV2 / 3D-Speaker
 

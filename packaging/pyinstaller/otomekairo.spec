@@ -57,7 +57,7 @@ hiddenimports += collect_submodules("tiktoken_ext")
 datas += collect_data_files("certifi")
 datas += collect_data_files("tzdata")
 
-# importlib.metadata を実行時参照する主要パッケージの dist-info
+# 実行時に参照するメタデータと、ライセンス・NOTICE を収録する。
 for dist_name in (
     "otomekairo",
     "litellm",
@@ -74,6 +74,12 @@ for dist_name in (
     "PyYAML",
     "onnxruntime",
     "sqlite-vec",
+    "boto3",
+    "botocore",
+    "s3transfer",
+    "certifi",
+    "tqdm",
+    "setuptools",
 ):
     try:
         importlib_metadata.distribution(dist_name)

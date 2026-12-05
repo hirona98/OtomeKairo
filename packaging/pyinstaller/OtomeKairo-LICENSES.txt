@@ -1,0 +1,36 @@
+OtomeKairo ライセンス表示
+
+OtomeKairo は Apache License 2.0 で配布します。全文は同梱の LICENSE を参照してください。
+https://github.com/hirona98/OtomeKairo
+
+音声モデル
+- Silero VAD / Silero Team は MIT License です。
+  _internal/otomekairo/audio/model_assets/LICENSE-Silero-VAD.md
+- ERes2NetV2 / 3D-Speaker（ONNX 変換は sherpa-onnx）は Apache License 2.0 です。
+  _internal/otomekairo/audio/model_assets/LICENSE-ERes2NetV2.md
+
+ライセンスと著作権表示
+- 主な Python 依存のライセンスは、kaldi-native-fbank と tzdata が Apache-2.0、
+  LiteLLM と ONNX Runtime と PyYAML が MIT、NumPy が BSD-3-Clause、
+  cryptography が Apache-2.0 OR BSD-3-Clause、sqlite-vec が MIT OR Apache-2.0 です。
+- Python パッケージの原文は _internal の *.dist-info およびその licenses ディレクトリを参照してください。
+  AWS SDK の boto3、botocore、s3transfer の NOTICE も同じ場所にあります。
+- ONNX Runtime の第三者表示は _internal/onnxruntime/ThirdPartyNotices.txt を参照してください。
+- NumPy と同梱の OpenBLAS、LAPACK、GCC ランタイムの条件は
+  _internal/numpy-*.dist-info/licenses/LICENSE.txt を参照してください。
+- DeepSeek トークナイザーの MIT License は
+  _internal/litellm/litellm_core_utils/tokenizers/deepseek_tokenizer_LICENSE を参照してください。
+- CPython のライセンスと第三者表示は https://docs.python.org/3.12/license.html を参照してください。
+- PyInstaller のブートローダーと配布例外は https://pyinstaller.org/en/stable/license.html を参照してください。
+- Microsoft Visual C++ ランタイムの配布条件は
+  https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files を参照してください。
+  Universal CRT は Windows 10/11 の標準ランタイムを使用します。
+
+MPL-2.0 対象コードのソース配布物
+
+certifi、tqdm、setuptools に含まれる MPL-2.0 対象コードのソースは、下記のリリース履歴で
+同梱の *.dist-info に記載の版を選び、Source Distribution から取得できます。
+https://pypi.org/project/certifi/#history
+https://pypi.org/project/tqdm/#history
+https://pypi.org/project/setuptools/#history
+https://www.mozilla.org/MPL/2.0/
