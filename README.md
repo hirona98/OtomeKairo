@@ -126,8 +126,8 @@ daemon 用の初回セットアップでは `./scripts/setup_venv.sh` を別途�
 
 ```bash
 sudo mkdir -p /opt
-sudo chown hirona:hirona /opt
-mv /home/hirona/app/OtomeKairo /opt/OtomeKairo
+sudo chown "$(id -u):$(id -g)" /opt
+mv "$HOME/app/OtomeKairo" /opt/OtomeKairo
 cd /opt/OtomeKairo
 ./scripts/prepare_service_env.sh
 sudo ./scripts/install_simple_system_service.sh

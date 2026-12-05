@@ -106,6 +106,15 @@ a = Analysis(
     optimize=0,
 )
 
+# インストール元を示す開発機の URL は配布物に含めない。
+a.datas = [
+    entry for entry in a.datas
+    if not (
+        Path(entry[0]).name == "direct_url.json"
+        and Path(entry[0]).parent.name.endswith(".dist-info")
+    )
+]
+
 # PATH 上の別ソフト（JDK 等）に含まれる古い MSVC ランタイム DLL が混入すると
 # onnxruntime 等が 0xC0000005 でクラッシュするため、System32 の整合したランタイムへ正規化する。
 if os.name == "nt":
