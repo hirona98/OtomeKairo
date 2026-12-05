@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
 
+from otomekairo.defaults import is_local_audio_supported
 from otomekairo.service.common import debug_log
 from otomekairo.tts.endpoint_health import VoicevoxEndpointHealth
 from otomekairo.tts.provider import (
@@ -88,9 +89,10 @@ class TtsRuntime:
             return self._terminal_reservation("disabled", None)
 
         destination = state["audio_output_settings"]["destination"]
-        # CocoroConsole が起動していない場合は、発話受付時点でローカル出力へ切り替える。
+        # Linux では CocoroConsole が起動していない場合、発話受付時点でローカル出力へ切り替える。
         if (
             destination == "cocoro_console"
+            and is_local_audio_supported()
             and self._service._event_stream_registry.subscriber_count(
                 "assistant_audio",
                 client_kind="cocoro_console",

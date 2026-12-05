@@ -24,6 +24,7 @@ _debug_log_file_max_bytes = DEFAULT_DEBUG_LOG_MAX_BYTES
 _debug_log_file_backup_count = DEFAULT_DEBUG_LOG_BACKUP_COUNT
 _debug_log_stream_sink: Callable[[dict[str, Any]], None] | None = None
 _debug_log_stream_pending_records: list[dict[str, Any]] = []
+_windows_vt_enabled: bool | None = None
 
 
 # エラー
@@ -130,7 +131,7 @@ def debug_log(component: str, message: str, *, level: str = "INFO") -> None:
     line = f"{timestamp} [{normalized_level}] [{component}] {message}"
     # journalctl 向けの標準出力だけ最小レベルで間引く。ファイルと logs/stream は全レベル。
     min_level = _read_debug_log_min_level()
-    if DEBUG_LOG_LEVEL_ORDER[normalized_level] >= DEBUG_LOG_LEVEL_ORDER[min_level]:
+    if sys.stdout is not None and DEBUG_LOG_LEVEL_ORDER[normalized_level] >= DEBUG_LOG_LEVEL_ORDER[min_level]:
         print(_terminal_debug_log_line(line, normalized_level), flush=True)
     _append_debug_log_file(line)
     _append_debug_log_stream(
@@ -143,8 +144,39 @@ def debug_log(component: str, message: str, *, level: str = "INFO") -> None:
     )
 
 
+def _supports_ansi_color() -> bool:
+    global _windows_vt_enabled
+    if sys.stdout is None or not sys.stdout.isatty():
+        return False
+    if os.name != "nt":
+        return True
+    if _windows_vt_enabled is not None:
+        return _windows_vt_enabled
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        if handle in (0, -1):
+            _windows_vt_enabled = False
+            return False
+        mode = ctypes.c_uint32()
+        if not kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+            _windows_vt_enabled = False
+            return False
+        enable_vt = 0x0004  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+        if mode.value & enable_vt:
+            _windows_vt_enabled = True
+            return True
+        _windows_vt_enabled = bool(kernel32.SetConsoleMode(handle, mode.value | enable_vt))
+        return _windows_vt_enabled
+    except Exception:  # noqa: BLE001
+        _windows_vt_enabled = False
+        return False
+
+
 def _terminal_debug_log_line(line: str, level: str) -> str:
-    if not sys.stdout.isatty():
+    if not _supports_ansi_color():
         return line
     color = DEBUG_LOG_LEVEL_COLORS.get(level)
     if color is None:

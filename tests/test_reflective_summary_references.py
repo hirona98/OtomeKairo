@@ -4,6 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -282,7 +283,7 @@ class ReflectiveSummaryReferenceTests(unittest.TestCase):
                     cycle_id="cycle:test", memory_set_id=store.read_state()["selected_memory_set_id"],
                     memory_trace={"reflective_consolidation": {"summary_generation": trace}},
                 )
-                with sqlite3.connect(Path(directory) / "memory.db") as conn:
+                with closing(sqlite3.connect(Path(directory) / "memory.db")) as conn, conn:
                     events = [json.loads(row[0]) for row in conn.execute("SELECT payload_json FROM events")]
                 self.assertEqual(len(events), 2 if include_scope_failure else 1)
                 by_kind = {event["kind"]: event for event in events}

@@ -159,7 +159,15 @@ def test_readonly_config_db_lookup_does_not_create_empty_files(tmp_path) -> None
     assert not missing.exists()
 
 
-@pytest.mark.parametrize("directory_name", ["work#copy", "work?copy", "work copy", "work%23copy"])
+@pytest.mark.parametrize(
+    "directory_name",
+    [
+        "work#copy",
+        pytest.param("work?copy", marks=pytest.mark.skipif(os.name == "nt", reason="'?' is forbidden in Windows filenames")),
+        "work copy",
+        "work%23copy",
+    ],
+)
 def test_readonly_config_db_lookup_escapes_path(tmp_path, directory_name) -> None:
     path = tmp_path / directory_name / "config.db"
     path.parent.mkdir()
@@ -176,6 +184,7 @@ def test_readonly_config_db_lookup_escapes_path(tmp_path, directory_name) -> Non
     assert mic_config._read_config_db_token(path) == "fixture-token"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX bash script test")
 def test_cocoro_notify_help_after_config_option_prints_usage() -> None:
     result = subprocess.run(
         ["bash", str(REPO_ROOT / "scripts" / "CocoroNotify.sh"), "--config", "/tmp/does-not-exist", "--help"],
@@ -187,6 +196,7 @@ def test_cocoro_notify_help_after_config_option_prints_usage() -> None:
     assert "Usage: CocoroNotify.sh" in result.stdout
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX bash script test")
 @pytest.mark.parametrize("args", [[], ["--config"], ["--unknown"]])
 def test_cocoro_notify_argument_errors_return_zero_silently(args) -> None:
     result = subprocess.run(
@@ -196,6 +206,7 @@ def test_cocoro_notify_argument_errors_return_zero_silently(args) -> None:
     assert result.stdout == result.stderr == b""
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX bash script test")
 def test_cocoro_notify_returns_while_curl_is_still_waiting(tmp_path) -> None:
     config = tmp_path / "notify.conf"
     config.write_text("OTOMEKAIRO_TOKEN=fixture-token\nOTOMEKAIRO_TIMEOUT_SECONDS=30\n")

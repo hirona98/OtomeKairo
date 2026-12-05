@@ -8,7 +8,7 @@ CocoroAI を構成する三つの実行単位の関係と、主な通信内容�
 | 構成要素 | 技術 | 役割 |
 | --- | --- | --- |
 | **OtomeKairo** | Python HTTPS サーバ | 認識・判断・記憶・行動選択の本体。人格設定、記憶、設定定義、状態、デバッグ記録の正本を持つ |
-| **CocoroConsole** | Windows WPF (.NET) | OtomeKairo の外部接点。チャット UI、端末固有設定、デスクトップ取得、Shell の起動と仲介 |
+| **CocoroConsole** | Windows WPF (.NET) | OtomeKairo の外部接点。チャット UI、端末固有設定、デスクトップ取得、Shell の起動と仲介、Windows ローカル構成時の OtomeKairo 起動・終了管理 |
 | **CocoroShell** | Unity (VRM アバター) | 透過オーバーレイ上の 3D 表示、合成済み WAV の発話再生、lip sync、モーション |
 
 ### 構成関係
@@ -165,6 +165,15 @@ flowchart LR
 - 起動状態はConsoleが起動したプロセスで確認し、終了APIの送信前に待受ポートのPIDを照合する。別プロセスやUnity Editorを停止しない。
 - 設定保存では稼働中のShellに実行設定の変更を再起動で反映する。OFF中や外部終了後には起動しない。
 - 接続先変更とConsole終了では進行中の起動を取り消してShellを停止する。Console終了で保存済みの起動希望状態を変更しない。
+
+### OtomeKairo ローカル起動制御
+
+- `Connection.json` と接続先設定画面で「ローカル起動（`local`）」と「外部サーバー接続（`remote`）」を明示的に切り替える。初回（`Connection.json` 未作成時）は `CocoroConsole` 実行ファイル配下の `OtomeKairo\OtomeKairo.exe` が存在すれば `local`、存在しなければ `remote` を既定にする。
+- 外部 Linux PC などで動作する OtomeKairo を利用する `remote` モードでは、Console は OtomeKairo のプロセスを起動・終了しない。
+- `local` モードでは、Console が `OtomeKairo\OtomeKairo.exe` をコンソールウィンドウ非表示（`OTOMEKAIRO_HOST=0.0.0.0`、`OTOMEKAIRO_PORT=<指定ポート>`、`OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF=1`）で起動し、`/api/bootstrap/probe` で待受完了を確認してから通常接続へ進む。起動待機中は進捗ダイアログを表示する。
+- `OtomeKairo.exe` 欠損やポート使用中などの前提違反では暗黙に外部接続や別ポートへ切り替えず、明示的なエラーとして接続先設定画面へ戻す。
+- 終了制御には HTTPS API 面を使わず、Console が開いた `stdin` パイプのクローズ（EOF）を OtomeKairo 側が監視してグレースフルシャットダウンする。Console が異常終了・強制終了した場合も OS がパイプを閉じるため、OtomeKairo が自発的にグレースフル終了する。
+- Console 終了時は「CocoroShell 停止 → 端末設定の OtomeKairo 保存 → 通信切断 → 所有するローカル OtomeKairo 停止」の順で終了する。接続先を `local` から `remote` へ切り替える場合およびローカルのポートを変更する場合も、旧ローカル OtomeKairo を停止する。
 
 ### Shell 起動順序
 

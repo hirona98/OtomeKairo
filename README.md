@@ -64,6 +64,43 @@ LAN 内の別 PC からは次へアクセスする。
 https://<このPCのIPアドレス>:55601/ui/
 ```
 
+## Windows での実行と PyInstaller ビルド
+
+Windows x64（Python 3.12+）では、OtomeKairo 本体（VAD・話者識別・STT を含むフル機能）を単体または PyInstaller（`--onedir`）のポータブル `.exe` として実行できる。
+外部 connector / watcher（`connectors/*`, `watchers/*`）は Windows 配布物の対象外とする。音声入出力は `CocoroConsole` またはブラウザ UI から出力先（`cocoro_console` / `browser`）と入力元（`console_microphone` / `web_microphone`）を選択して利用する。
+
+### 開発実行（Windows）
+
+WSL2 側の `.venv` と衝突しないよう、Windows 用スクリプトは `.venv-win` を使用する。
+
+```powershell
+.\scripts\setup_windows_venv.ps1
+.\scripts\run_dev_server.ps1
+```
+
+### PyInstaller ビルドと配布出力
+
+次のバッチまたは PowerShell スクリプトを実行すると、必要に応じて `.venv-win` を準備したうえで PyInstaller（`packaging/pyinstaller/otomekairo.spec`）でビルドし、既定の出力先 `..\..\Pulish\CocoroAI\OtomeKairo`（標準配置では `D:\AliceEncoder\PartnerAI\Pulish\CocoroAI\OtomeKairo`）へ出力する。
+
+```powershell
+.\scripts\build_windows_exe.bat
+```
+
+任意の出力先へ出す場合や出力先の既存 `var\` も含めて初期化する場合は PowerShell スクリプトにパラメータを渡す。
+
+```powershell
+.\scripts\build_windows_exe.ps1 -OutputDir "C:\path\to\OtomeKairo" -CleanData
+```
+
+出力された `OtomeKairo.exe` をそのまま起動すると、実行ファイルと同じディレクトリ配下の `var\dev-tls\` に自己署名 TLS 証明書を初回自動生成し、`var\otomekairo\` をデータ保存先として `https://0.0.0.0:55601` で待ち受ける（`OTOMEKAIRO_HOST` / `OTOMEKAIRO_PORT` / `OTOMEKAIRO_DATA_DIR` / `OTOMEKAIRO_TLS_CERT_FILE` / `OTOMEKAIRO_TLS_KEY_FILE` で上書き可能）。
+また、`CocoroConsole` 等の親プロセスからコンソール非表示で起動・終了管理する場合は、`OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF=1` を指定して `stdin` パイプを接続すると、親プロセスが `stdin` を閉じた時点（または親プロセス終了時）にグレースフルシャットダウンする。
+
+ビルド済みポータブル `.exe` の隔離スモーク検証は次で実行する。
+
+```powershell
+.\.venv-win\Scripts\python.exe scripts\smoke_windows_exe.py
+```
+
 ## daemon 実行
 
 専用 PC で常時起動する場合は、repository を `/opt/OtomeKairo` に置き、単一の systemd service として起動する。

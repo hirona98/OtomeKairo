@@ -17,6 +17,7 @@ const state = {
   apiDocs: null,
   audioInputDevices: null,
   audioOutputDevices: null,
+  localAudioSupported: true,
   audioRuntime: null,
   activeEnrollment: null,
   selectedAvatarId: "",
@@ -496,6 +497,7 @@ async function loadStatus({ silent = false } = {}) {
   try {
     const data = await apiRequest("/ui/api/status");
     const runtime = data.runtime_summary || {};
+    state.localAudioSupported = runtime.local_audio_supported === true;
     setStatus(runtime.connection_state === "ready" ? "接続済み" : String(runtime.connection_state || "接続中"));
     if (!silent) {
       showNotice("現在状態を読み込みました。");
@@ -2492,6 +2494,7 @@ function runBackgroundThinkingOnce() {
 async function loadSettingsDrafts() {
   try {
     const [
+      statusData,
       editor,
       avatarSpeech,
       camera,
@@ -2504,6 +2507,7 @@ async function loadSettingsDrafts() {
       persons,
       environment,
     ] = await Promise.all([
+      apiRequest("/ui/api/status"),
       apiRequest("/ui/api/config/editor-state"),
       apiRequest("/ui/api/config/avatar-speech/editor-state"),
       apiRequest("/ui/api/config/camera-sources/editor-state"),
@@ -2530,6 +2534,7 @@ async function loadSettingsDrafts() {
     const desktopCaptureSettings = await apiRequest(
       "/ui/api/config/desktop-capture",
     );
+    state.localAudioSupported = statusData?.runtime_summary?.local_audio_supported === true;
     state.editor = clone(editor);
     state.avatarSpeech = clone(avatarSpeech);
     state.consoleClient = consoleClient ? clone(consoleClient) : null;
@@ -2950,14 +2955,60 @@ function renderTtsPanel(engine) {
   });
 }
 
+function renderMicrophoneInputSourceOptions(selectedSource) {
+  const select = element("microphone-input-source");
+  const choices = state.localAudioSupported
+    ? [
+      ["local_microphone", "OtomeKairo側のマイク"],
+      ["console_microphone", "CocoroConsole側のマイク"],
+      ["web_microphone", "ブラウザのマイク"],
+    ]
+    : [
+      ["console_microphone", "CocoroConsole側のマイク"],
+      ["web_microphone", "ブラウザのマイク"],
+    ];
+  select.innerHTML = "";
+  for (const [value, label] of choices) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  select.value = selectedSource;
+}
+
+function renderAudioOutputDestinationOptions(selectedDestination) {
+  const select = element("audio-output-destination");
+  const choices = state.localAudioSupported
+    ? [
+      ["otomekairo", "OtomeKairo"],
+      ["cocoro_console", "CocoroConsole"],
+      ["browser", "ブラウザ"],
+    ]
+    : [
+      ["cocoro_console", "CocoroConsole"],
+      ["browser", "ブラウザ"],
+    ];
+  select.innerHTML = "";
+  for (const [value, label] of choices) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.append(option);
+  }
+  select.value = selectedDestination;
+}
+
 function renderMicrophoneSettings() {
   const microphone = state.avatarSpeech.microphone_settings;
-  element("microphone-input-source").value = microphone.input_source;
+  renderMicrophoneInputSourceOptions(microphone.input_source);
+  element("local-input-device-row").hidden = !state.localAudioSupported;
   element("microphone-console-client-id").value = microphone.console?.client_id || "未設定";
   element("microphone-console-device").value = microphone.console?.input_device?.name || "未設定";
   renderLocalInputDevices(microphone.local_input_device);
   const audioOutput = state.avatarSpeech.audio_output_settings;
-  element("audio-output-destination").value = audioOutput.destination;
+  renderAudioOutputDestinationOptions(audioOutput.destination);
+  element("local-output-device-row").hidden = !state.localAudioSupported;
   renderLocalOutputDevices(audioOutput.local_output_device);
   element("vad-probability-threshold").value = microphone.vad_probability_threshold;
   element("speaker-recognition-threshold").value = microphone.speaker_recognition_threshold;
@@ -2966,7 +3017,7 @@ function renderMicrophoneSettings() {
 }
 
 function syncMicrophoneSettings() {
-  const selectedDevice = textValue("local-input-device");
+  const selectedDevice = state.localAudioSupported ? textValue("local-input-device") : "";
   state.avatarSpeech.microphone_settings = {
     input_source: textValue("microphone-input-source"),
     local_input_device: selectedDevice ? JSON.parse(selectedDevice) : null,
@@ -2974,7 +3025,7 @@ function syncMicrophoneSettings() {
     vad_probability_threshold: numberValue("vad-probability-threshold", 0.5),
     speaker_recognition_threshold: numberValue("speaker-recognition-threshold", 0.4),
   };
-  const selectedOutputDevice = textValue("local-output-device");
+  const selectedOutputDevice = state.localAudioSupported ? textValue("local-output-device") : "";
   state.avatarSpeech.audio_output_settings = {
     destination: textValue("audio-output-destination"),
     local_output_device: selectedOutputDevice ? JSON.parse(selectedOutputDevice) : null,

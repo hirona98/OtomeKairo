@@ -1,0 +1,329 @@
+API起床（POST {BASE_URL}/api/wake）
+====================================
+
+外部のツール・スクリプト・AIエージェントなどから OtomeKairo を即時に起動し、
+伝言の依頼や状況判断を行わせるための HTTP API です。
+
+------------------------------------------------------------------------
+1. 概要と基本動作
+------------------------------------------------------------------------
+- message を渡すと、OtomeKairo への依頼（伝言・連絡・確認など）として扱います。
+- message を省略すると、「いま自律判断してよい」という機会を渡します。
+- 呼び出した時点で即時に 1 サイクルを実行します。
+- 定期思考のスケジュール間隔や思考前観測（wake_policy）とは独立して動きます。
+- 状況や人格に応じて、発話・能力実行・見送り（noop）のいずれかを選びます。
+  発話しなくても API 呼び出し自体は成功（HTTP 200）になります。
+
+------------------------------------------------------------------------
+2. 接続先・認証・TLS
+------------------------------------------------------------------------
+エンドポイント:
+  POST {BASE_URL}/api/wake
+
+必須ヘッダー:
+  Authorization: Bearer <TOKEN>
+  Content-Type: application/json; charset=utf-8
+
+接続先（{BASE_URL}）:
+  同じ PC 内から呼ぶ場合はローカルのアドレス、別 PC から呼ぶ場合は
+  LAN / VPN 経由で到達できるホスト名や IP アドレスを指定します。
+  この画面で表示されている URL は、現在の接続先へ自動で置換されています。
+
+HTTPS（自己署名証明書）の扱い:
+  自己署名証明書で動作している環境では、クライアント側で証明書検証を
+  スキップするか、証明書を信頼済みとして登録してください。
+  - curl / curl.exe : -k を付ける
+  - PowerShell 7    : Invoke-RestMethod に -SkipCertificateCheck を付ける
+  （正当な証明書で検証できる環境ではスキップ指定を外してください）
+
+------------------------------------------------------------------------
+3. クイックスタート（トークン取得 → 呼び出し）
+------------------------------------------------------------------------
+[手順 1] アクセストークン（console_access_token）を取得する
+
+認証不要の取得 API へ空の JSON オブジェクト {} を POST します。
+すでに発行済みの場合は、既存のトークンがそのまま返ります。
+
+  POST {BASE_URL}/api/bootstrap/acquire-console-access-token
+  Content-Type: application/json; charset=utf-8
+  Body: {}
+
+レスポンス例:
+{
+  "ok": true,
+  "data": {
+    "console_access_token": "<TOKEN>"
+  }
+}
+
+curl (macOS / Linux / WSL / Git Bash):
+curl -k -X POST "{BASE_URL}/api/bootstrap/acquire-console-access-token" \
+  -H "Content-Type: application/json; charset=utf-8" \
+  -d '{}'
+
+PowerShell 7:
+$res = Invoke-RestMethod -Method Post -SkipCertificateCheck `
+  -Uri "{BASE_URL}/api/bootstrap/acquire-console-access-token" `
+  -ContentType "application/json; charset=utf-8" `
+  -Body '{}'
+$token = $res.data.console_access_token
+
+[手順 2] API起床を呼び出す（伝言を依頼する例）
+
+curl (macOS / Linux / WSL / Git Bash):
+curl -k -X POST "{BASE_URL}/api/wake" \
+  -H "Authorization: Bearer <TOKEN>" \
+  -H "Content-Type: application/json; charset=utf-8" \
+  -d '{"message":"ビルドが完了したと伝えてほしい。","client_context":{"source":"CI"}}'
+
+PowerShell 7:
+$body = @{
+  message = "ビルドが完了したと伝えてほしい。"
+  client_context = @{ source = "CI" }
+} | ConvertTo-Json -Depth 5
+
+Invoke-RestMethod -Method Post -SkipCertificateCheck `
+  -Uri "{BASE_URL}/api/wake" `
+  -Headers @{ Authorization = "Bearer $token" } `
+  -ContentType "application/json; charset=utf-8" `
+  -Body ([System.Text.Encoding]::UTF8.GetBytes($body))
+
+Windows コマンドプロンプト（curl.exe）:
+curl.exe -k -X POST "{BASE_URL}/api/wake" ^
+  -H "Authorization: Bearer <TOKEN>" ^
+  -H "Content-Type: application/json; charset=utf-8" ^
+  -d "{\"message\":\"Build finished.\",\"client_context\":{\"source\":\"CI\"}}"
+※ Windows コマンドプロンプトや Windows PowerShell 5.1 で日本語 JSON を送る場合は、
+  UTF-8 で保存したファイルを用意し、--data-binary "@body.json" で渡すと文字化けを防げます。
+
+------------------------------------------------------------------------
+4. ユースケース別リクエスト例
+------------------------------------------------------------------------
+[例 1] ツール・AIエージェントから伝言を依頼する
+人物や会話先を指定しなくても、既存のチャット表示と設定済み音声出力へ届きます。
+
+{
+  "message": "修正が完了したと伝えてほしい。",
+  "client_context": {
+    "source": "Codex"
+  }
+}
+
+[例 2] 人からの伝言を依頼する
+
+{
+  "message": "準備ができたと伝えてほしい。",
+  "client_context": {
+    "source": "田中さん"
+  }
+}
+
+[例 3] 画像やテキストを参照させて判断してもらう（reference）
+監視ツールや外部スクリプトから、画像やテキストを判断材料として渡せます。
+ファイル本体は JSON に埋め込まず、uri で参照先を指定します。
+message を併用すると、依頼本文と参照先を同じサイクルで判断します。
+
+{
+  "message": "玄関カメラに変化があったので様子を見てほしい。",
+  "client_context": {
+    "source": "camera_watcher",
+    "locale": "ja-JP"
+  },
+  "reference": {
+    "uri": "https://example.com/camera/latest.jpg",
+    "label": "玄関カメラのスナップショット",
+    "reason_summary": "前回フレームとの差分を検出した。",
+    "content_hint": "image"
+  }
+}
+
+[例 4] メッセージなしで自律判断の機会だけを渡す
+リクエスト body は空の {} でも呼び出せます。呼び出し元の状況があれば client_context に添えます。
+
+{
+  "client_context": {
+    "source": "CocoroConsole",
+    "client_id": "console-1",
+    "active_app": "Slack",
+    "window_title": "general | Slack",
+    "locale": "ja-JP"
+  }
+}
+
+[例 5] 対象人物と会話先を明示して呼び出す（interaction_context）
+会話スレッドや対象人物が確定している場合のみ指定します。
+
+{
+  "message": "確認の返答を待っていると伝えてほしい。",
+  "client_context": {
+    "source": "Notifier"
+  },
+  "interaction_context": {
+    "interaction_ref": "interaction:console:direct-123",
+    "participants": [
+      {
+        "person_ref": "person:external-123",
+        "display_name": "田中さん"
+      }
+    ]
+  }
+}
+
+------------------------------------------------------------------------
+5. リクエスト仕様
+------------------------------------------------------------------------
+リクエスト body は UTF-8 の JSON オブジェクトです。
+すべてのフィールドは任意であり、空のオブジェクト {} も有効です。
+body 全体の上限は 64 MiB です（Transfer-Encoding は非対応のため Content-Length が必要です）。
+
+■ message（任意 / string）
+  OtomeKairo への依頼本文。人とソフトウェアのどちらからの依頼にも使えます。
+  - 指定する場合は、空白文字だけでない文字列を入れてください。
+  - null、空文字列、空白のみの文字列、文字列以外は 400 エラーになります。
+  - 本文は文字数で切り詰めず、全文を入力解釈・想起・判断へ渡します。
+  - OtomeKairo は依頼への対応を優先し、人格に沿った表現や行動を判断します。
+    状況によっては保留・見送りを選ぶこともあります。
+
+■ client_context（任意 / object）
+  呼び出し元の状況を表すオブジェクトです。主な項目は次のとおりです。
+  - source       : 送信元ラベル（ツール名・アプリ名・人の名前など）
+  - client_id    : 呼び出し元クライアントの識別子
+  - locale       : ロケール（例: "ja-JP"）
+  - active_app   : 作業中・前面のアプリ名
+  - window_title : 作業中・前面のウィンドウタイトル
+
+■ reference（任意 / object）
+  判断材料として参照させる画像またはテキストの参照情報です。
+  - uri（必須 / string / 最大 2048 文字）
+      参照先の URI またはパス。http://、https://、file://、
+      および OtomeKairo サーバ上のローカルパスを受け付けます。
+      ※ ローカルパスと file:// は OtomeKairo サーバ側のファイルとして読み取ります。
+         別 PC のファイルを参照させたい場合は、サーバから取得できる HTTP(S) URL を指定してください。
+      ※ HTTP(S) 取得のタイムアウトは 5 秒です。
+  - label（任意 / string / 最大 512 文字）
+      参照先の短い名前。省略時は uri から補完されます。
+  - reason_summary（任意 / string / 最大 512 文字）
+      起床させた理由や検知した変化の短い要約。
+  - content_hint（任意 / string / 既定値 "auto"）
+      "auto" / "image" / "text" のいずれかを指定します。
+
+  対応フォーマットとサイズ上限:
+  - 画像     : PNG / JPEG / GIF / WebP（最大 5 MiB）
+  - テキスト : UTF-8 テキスト（最大 64 KiB。空テキスト・バイナリは不可）
+
+■ interaction_context（任意 / object）
+  対象人物と会話先が確定している場合のみ指定します。
+  省略した場合、発話は既存のチャット表示と設定済み音声出力へ届きます。
+  - interaction_ref（必須 / string）
+      会話の論理的な識別子（非空文字列）。
+  - participants（必須 / array）
+      対象人物の配列。現在の仕様では 1 件のみ受け付けます。
+      各要素には次の 2 項目のみを指定してください（他のキーは不可）。
+      - person_ref   : "person:<識別子>" 形式の非空文字列（人物同一性・配送先キー）
+      - display_name : 敬称を含む完成済みの非空呼び名（サーバ側で変更せず使用）
+  - speaker_ref（任意 / string）
+      API起床では通常省略します。指定する場合は participants に含まれる
+      person_ref と一致している必要があります。
+
+------------------------------------------------------------------------
+6. レスポンス仕様
+------------------------------------------------------------------------
+成功時（HTTP 200）は {"ok": true, "data": { ... }} 形式で返ります。
+
+レスポンス例（発話した場合）:
+{
+  "ok": true,
+  "data": {
+    "cycle_id": "cycle:...",
+    "interaction_ref": null,
+    "recipient_person_refs": [],
+    "result_kind": "speech",
+    "speech": {
+      "text": "ビルドが完了したみたいですよ。",
+      "persona_id": "persona:...",
+      "persona_display_name": "...",
+      "audio_delivery": {
+        "delivery_id": "tts_delivery:...",
+        "status": "queued",
+        "error_code": null
+      }
+    },
+    "capability_request": null,
+    "autonomous_run": null,
+    "system_notice": null
+  }
+}
+
+主なフィールド:
+- cycle_id
+    この起床サイクルの識別子。
+- interaction_ref / recipient_person_refs
+    interaction_context を指定した場合はその値、未指定の場合は null と空配列 []。
+- result_kind
+    次の 4 種類のいずれかになります。
+    - speech             : 発話を選んだ。speech に本文と配信情報が入る。
+    - capability_request : 能力実行を開始した。capability_request に要求の要約が入る。
+    - noop               : 発話・能力実行を行わなかった（見送り・保留を含む）。
+    - internal_failure   : 判断処理の内部で失敗した。
+                           ※ HTTP 200・ok=true でも、この値の場合は処理失敗を意味します。
+- speech
+    result_kind が "speech" のときのみオブジェクト、それ以外は null。
+    発話本文のチャット表示と音声（TTS）配信は独立しており、
+    音声が無効（status="disabled"）や配信失敗（status="failed"）でも発話本文は返ります。
+- capability_request
+    能力実行を開始した場合に要約オブジェクト、それ以外は null。
+- autonomous_run
+    自律実行に紐づく場合に要約オブジェクト、それ以外は null。
+- system_notice
+    外部送信の安全確認失敗などのシステム通知がある場合のみオブジェクト、通常は null。
+
+------------------------------------------------------------------------
+7. エラー仕様
+------------------------------------------------------------------------
+リクエスト不正・認証失敗・参照取得失敗などの場合は HTTP 4xx / 5xx で返ります。
+
+エラーレスポンス例:
+{
+  "ok": false,
+  "error": {
+    "code": "invalid_token",
+    "message": "The console_access_token is missing or invalid."
+  }
+}
+
+主なステータスコードとエラーコード:
+
+[400 Bad Request]
+- invalid_json                        : body が有効な UTF-8 JSON ではない
+- invalid_json_shape                  : body が JSON オブジェクトではない
+- invalid_content_length              : Content-Length ヘッダーが不正
+- unsupported_transfer_encoding       : Transfer-Encoding が指定されている（非対応）
+- incomplete_request_body             : body が Content-Length に達する前に途切れた
+- invalid_wake_message                : message が空・空白のみ・null・文字列以外
+- invalid_client_context              : client_context がオブジェクトではない
+- invalid_interaction_context         : interaction_context の形式が不正、または未対応キーがある
+- invalid_interaction_ref             : interaction_context.interaction_ref が空または不正
+- invalid_interaction_participants    : participants が空・不正、または未対応キーがある
+- invalid_person_ref                  : participants[].person_ref が "person:<識別子>" 形式ではない
+- invalid_person_display_name         : participants[].display_name が空または不正
+- unsupported_group_interaction       : participants の件数が 1 件ではない
+- invalid_speaker_ref                 : speaker_ref の形式が不正
+- interaction_speaker_not_participant : speaker_ref が participants に含まれていない
+- invalid_wake_reference              : reference の形式・uri・content_hint・文字数上限などが不正
+
+[401 Unauthorized]
+- bootstrap_required                  : console_access_token がまだ発行されていない
+- invalid_token                       : Authorization ヘッダーが無い、またはトークンが不正
+
+[408 Request Timeout]
+- request_timeout                     : リクエスト body の受信がタイムアウトした（30 秒）
+
+[413 Payload Too Large]
+- request_too_large                   : リクエスト body 全体が 64 MiB を超えた
+- wake_reference_too_large            : reference の取得結果が上限（画像 5 MiB / テキスト 64 KiB）を超えた
+
+[415 Unsupported Media Type]
+- unsupported_wake_reference_content  : reference の内容が対応画像または UTF-8 テキストとして扱えない
+
+[502 Bad Gateway]
+- wake_reference_unavailable          : reference.uri のファイルまたは URL を読み取れない（タイムアウト含む）

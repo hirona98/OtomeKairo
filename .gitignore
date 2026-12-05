@@ -34,6 +34,7 @@ MANIFEST
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!packaging/pyinstaller/otomekairo.spec
 
 # Installer logs
 pip-log.txt
@@ -141,6 +142,7 @@ celerybeat.pid
 .env
 .envrc
 .venv
+.venv-win
 env/
 venv/
 ENV/

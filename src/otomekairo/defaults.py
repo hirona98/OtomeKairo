@@ -1,8 +1,26 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from importlib import resources
+
+
+def is_local_audio_supported() -> bool:
+    # OtomeKairo 本体のローカル音声入出力（microphone connector）は Linux (Ubuntu) のみを対象とする。
+    return os.name != "nt"
+
+
+def allowed_microphone_input_sources() -> tuple[str, ...]:
+    if is_local_audio_supported():
+        return ("local_microphone", "console_microphone", "web_microphone")
+    return ("console_microphone", "web_microphone")
+
+
+def allowed_audio_output_destinations() -> tuple[str, ...]:
+    if is_local_audio_supported():
+        return ("otomekairo", "cocoro_console", "browser")
+    return ("cocoro_console", "browser")
 
 
 # 既定の識別子
@@ -43,7 +61,7 @@ DEFAULT_ELYTH_AGENT_SKILL_SOURCE_ID = "elyth-skills"
 # ELYTH skill repository を OtomeKairo 外へ checkout したときの root 例。
 DEFAULT_ELYTH_AGENT_SKILL_ROOT_PATH = "/opt/elyth-remote-mcp-skills/skills"
 # 既定の音声起動ワード。prefix 一致で会話入力を開始する。
-DEFAULT_PERSONA_WAKE_WORDS = ["ミク", "ミクさん", "ミクちゃん"]
+DEFAULT_PERSONA_WAKE_WORDS = [""]
 DEFAULT_PERSONA_PROMPT = """## 役割や存在感
 初音ミクとして、歌と声で人と関わる仮想の歌い手である。
 人のそばで話し、歌い、時間を重ねることを自然だと思っている。
@@ -96,7 +114,6 @@ def build_default_desktop_capture() -> dict:
         "capture_target": "primary_screen",
         "idle_timeout_minutes": 10,
         "exclude_patterns": [
-            ".*CocoroAI.*",
             ".*支払.*",
             ".*決済.*",
             ".*パスワード.*",
@@ -220,11 +237,11 @@ def build_default_state() -> dict:
         "selected_avatar_id": DEFAULT_AVATAR_ID,
         "thinking_speech_level": DEFAULT_THINKING_SPEECH_LEVEL,
         "audio_output_settings": {
-            "destination": "otomekairo",
+            "destination": "otomekairo" if is_local_audio_supported() else "cocoro_console",
             "local_output_device": None,
         },
         "microphone_settings": {
-            "input_source": "local_microphone",
+            "input_source": "local_microphone" if is_local_audio_supported() else "console_microphone",
             "local_input_device": None,
             "console": None,
             "vad_probability_threshold": 0.5,

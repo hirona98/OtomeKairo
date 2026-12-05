@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-from pathlib import Path
+from importlib import resources
 from typing import Any
 
 from otomekairo.service.common import ServiceError
 
 
+CONSOLE_DOCS_PACKAGE = "otomekairo.console_docs"
 CONSOLE_DOC_SECTIONS = (
     {
         "section_id": "wake",
         "title": "API起床",
-        "relative_path": Path("docs/console/api_wake.txt"),
+        "file_name": "api_wake.txt",
     },
 )
 
@@ -18,13 +19,15 @@ CONSOLE_DOC_SECTIONS = (
 class ServiceDocsMixin:
     def get_docs(self, token: str | None) -> dict[str, Any]:
         self._require_token(token)
-        root_dir = self._repository_root()
         sections = []
         for section in CONSOLE_DOC_SECTIONS:
-            doc_path = root_dir / section["relative_path"]
             try:
-                body_text = doc_path.read_text(encoding="utf-8")
-            except OSError as exc:
+                body_text = (
+                    resources.files(CONSOLE_DOCS_PACKAGE)
+                    .joinpath(section["file_name"])
+                    .read_text(encoding="utf-8")
+                )
+            except (FileNotFoundError, ModuleNotFoundError, OSError) as exc:
                 raise ServiceError(
                     500,
                     "docs_unavailable",
@@ -44,13 +47,3 @@ class ServiceDocsMixin:
             "format": "plain_text",
             "sections": sections,
         }
-
-    def _repository_root(self) -> Path:
-        for parent in Path(__file__).resolve().parents:
-            if (parent / "docs").is_dir() and (parent / "pyproject.toml").is_file():
-                return parent
-        raise ServiceError(
-            500,
-            "docs_unavailable",
-            "The documentation root is not available.",
-        )

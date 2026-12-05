@@ -10,6 +10,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 from connector_runtime_config_ready import (  # type: ignore[import-not-found]
@@ -135,7 +136,7 @@ def _registered_watcher_ids_from_config_db(db_path: Path) -> list[str]:
     if not db_path.is_file():
         return []
     try:
-        with sqlite3.connect(db_path) as conn:
+        with closing(sqlite3.connect(db_path)) as conn:
             rows = conn.execute("SELECT payload_json FROM camera_sources").fetchall()
     except sqlite3.Error:
         return []

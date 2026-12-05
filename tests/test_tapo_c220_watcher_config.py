@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 _WATCHER_SRC = Path(__file__).resolve().parents[1] / "watchers" / "tapo_c220" / "src"
@@ -84,7 +85,7 @@ class TapoC220WatcherConfigTests(unittest.TestCase):
         self.assertIn((repo_root / "var" / "otomekairo" / "config.db").resolve(), candidates)
 
     def _write_config_db(self, data_dir: Path, camera_sources: list[dict]) -> None:
-        with sqlite3.connect(data_dir / "config.db") as conn:
+        with closing(sqlite3.connect(data_dir / "config.db")) as conn, conn:
             conn.execute(
                 """
                 CREATE TABLE camera_sources (

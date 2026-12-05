@@ -140,6 +140,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
             try:
                 state = service.store.read_state()
                 state["console_access_token"] = "token"
+                state["microphone_settings"]["input_source"] = "local_microphone"
                 state["microphone_settings"]["local_input_device"] = {
                     "host_api": "ALSA",
                     "name": "USB Audio Device",
@@ -241,6 +242,7 @@ class AudioRuntimeControlTests(unittest.TestCase):
             try:
                 state = service.store.read_state()
                 state["console_access_token"] = "token"
+                state["microphone_settings"]["input_source"] = "local_microphone"
                 state["microphone_settings"]["local_input_device"] = {
                     "host_api": "ALSA",
                     "name": "USB Audio Device",

@@ -302,6 +302,7 @@ def test_audio_control_delivery_preserves_order_without_blocking_pcm(tmp_path) -
     runtime = service._audio_runtime
     device = {"host_api": "ALSA", "name": "Fixture mic"}
     runtime._available = True
+    runtime._settings["microphone_settings"]["input_source"] = "local_microphone"
     runtime._settings["microphone_settings"]["local_input_device"] = device
     runtime._settings["stt"].update(enabled=True, api_key="fixture")
     start_requested = threading.Event()

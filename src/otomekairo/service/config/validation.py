@@ -6,6 +6,10 @@ from typing import Any
 
 from otomekairo.audio.amivoice import AMIVOICE_ENDPOINTS
 from otomekairo.capabilities import capability_manifests
+from otomekairo.defaults import (
+    allowed_audio_output_destinations,
+    allowed_microphone_input_sources,
+)
 from otomekairo.observations import ObservationError
 from otomekairo.observations.validation import validate_illuminance_policy, validate_illuminance_source
 from otomekairo.service.common import ServiceError
@@ -418,11 +422,7 @@ class ServiceConfigValidationMixin:
             {"destination", "local_output_device"},
             "audio_output_settings",
         )
-        if definition.get("destination") not in {
-            "otomekairo",
-            "cocoro_console",
-            "browser",
-        }:
+        if definition.get("destination") not in allowed_audio_output_destinations():
             raise ServiceError(
                 400,
                 "invalid_audio_output_settings",
@@ -482,11 +482,7 @@ class ServiceConfigValidationMixin:
             "microphone_settings",
         )
         input_source = definition.get("input_source")
-        if input_source not in {
-            "local_microphone",
-            "console_microphone",
-            "web_microphone",
-        }:
+        if input_source not in allowed_microphone_input_sources():
             raise ServiceError(
                 400,
                 "invalid_microphone_settings",
@@ -538,15 +534,6 @@ class ServiceConfigValidationMixin:
                     value = console_device.get(field_name)
                     if not isinstance(value, str) or not value or value != value.strip():
                         raise ServiceError(400, "invalid_microphone_settings", f"microphone_settings.console.input_device.{field_name} must be a trimmed non-empty string.")
-        if (
-            input_source == "console_microphone"
-            and (console is None or console["input_device"] is None)
-        ):
-            raise ServiceError(
-                400,
-                "invalid_microphone_settings",
-                "microphone_settings.console and its input_device are required for console_microphone.",
-            )
         for field_name in (
             "vad_probability_threshold",
             "speaker_recognition_threshold",

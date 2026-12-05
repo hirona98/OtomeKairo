@@ -5,6 +5,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 
@@ -115,7 +116,7 @@ class ConnectorRuntimeConfigPreflightTests(unittest.TestCase):
     def test_load_settings_reads_token_from_config_db(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir)
-            with sqlite3.connect(data_dir / "config.db") as conn:
+            with closing(sqlite3.connect(data_dir / "config.db")) as conn, conn:
                 conn.execute(
                     """
                     CREATE TABLE server_identity (
@@ -154,7 +155,7 @@ def _write_watcher_config_db(
     watcher_id: str,
     watcher_enabled: bool,
 ) -> None:
-    with sqlite3.connect(data_dir / "config.db") as conn:
+    with closing(sqlite3.connect(data_dir / "config.db")) as conn, conn:
         conn.execute(
             """
             CREATE TABLE server_identity (
@@ -310,7 +311,7 @@ class WatcherRuntimeConfigPreflightTests(unittest.TestCase):
     def test_watcher_load_settings_skips_default_when_no_registered_watcher(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             data_dir = Path(temp_dir)
-            with sqlite3.connect(data_dir / "config.db") as conn:
+            with closing(sqlite3.connect(data_dir / "config.db")) as conn, conn:
                 conn.execute(
                     """
                     CREATE TABLE server_identity (

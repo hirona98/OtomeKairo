@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
@@ -118,7 +119,7 @@ def _local_config_access_token(
         if not db_path.is_file():
             continue
         try:
-            with sqlite3.connect(db_path) as conn:
+            with closing(sqlite3.connect(db_path)) as conn:
                 row = conn.execute(
                     """
                     SELECT console_access_token
@@ -164,7 +165,7 @@ def _registered_watcher_ids_from_config_db(db_path: Path) -> list[str]:
     if not db_path.is_file():
         return []
     try:
-        with sqlite3.connect(db_path) as conn:
+        with closing(sqlite3.connect(db_path)) as conn:
             rows = conn.execute("SELECT payload_json FROM camera_sources").fetchall()
     except sqlite3.Error:
         return []

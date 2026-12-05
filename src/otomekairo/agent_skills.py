@@ -5,7 +5,7 @@ import os
 import re
 import unicodedata
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
@@ -197,8 +197,17 @@ def validate_agent_skill_source_definition(source_id: str, definition: dict[str,
         raise AgentSkillError("invalid_agent_skill_source_field", "enabled must be a boolean.")
     if not normalized["root_path"]:
         raise AgentSkillError("invalid_agent_skill_source_field", "root_path must be non-empty.")
-    root_path = Path(normalized["root_path"])
-    if not root_path.is_absolute():
+    root_path_text = normalized["root_path"]
+    root_path = Path(root_path_text)
+    if definition["enabled"] is True:
+        is_valid_absolute = root_path.is_absolute()
+    else:
+        is_valid_absolute = (
+            root_path.is_absolute()
+            or PurePosixPath(root_path_text).is_absolute()
+            or PureWindowsPath(root_path_text).is_absolute()
+        )
+    if not is_valid_absolute:
         raise AgentSkillError("invalid_agent_skill_source_field", "root_path must be absolute.")
     return normalized
 

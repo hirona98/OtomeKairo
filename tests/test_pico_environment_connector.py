@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -13,6 +14,8 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 
 import pytest
+
+pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX serial device path connector test")
 
 CONNECTOR = Path(__file__).resolve().parents[1] / "connectors" / "pico_environment"
 sys.path.insert(0, str(CONNECTOR / "src"))

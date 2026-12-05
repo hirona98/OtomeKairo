@@ -83,7 +83,8 @@ def installed_clock(clock: VirtualClock):
     from otomekairo.memory import utils
     previous_timezone = os.environ.get("TZ")
     os.environ["TZ"] = "Asia/Tokyo"
-    time.tzset()
+    if hasattr(time, "tzset"):
+        time.tzset()
     try:
         with patch.object(utils, "local_now", clock.now):
             yield
@@ -92,7 +93,8 @@ def installed_clock(clock: VirtualClock):
             os.environ.pop("TZ", None)
         else:
             os.environ["TZ"] = previous_timezone
-        time.tzset()
+        if hasattr(time, "tzset"):
+            time.tzset()
 
 
 def write_json(path: Path, payload: Any) -> None:

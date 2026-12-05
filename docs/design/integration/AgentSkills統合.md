@@ -13,7 +13,7 @@ Agent Skill は人格設定や記憶の代替ではない。自己が特定作�
 
 ## source と package
 
-`agent_skill_source` は絶対 `root_path` を持つ。enabled source の直下にある各ディレクトリを skill package とし、その直下の `SKILL.md` を入口にする。
+`agent_skill_source` は絶対 `root_path` を持つ。`enabled=true` の source は実行中 OS で有効な絶対パスを要求し、`enabled=false` の source は POSIX / Windows いずれかの絶対パス形式を保持できる。enabled source の直下にある各ディレクトリを skill package とし、その直下の `SKILL.md` を入口にする。
 
 - `SKILL.md` は UTF-8 とし、YAML frontmatter の `name / description` を必須にする
 - `name` は Agent Skills specification の形式に従い、package directory 名と一致させる

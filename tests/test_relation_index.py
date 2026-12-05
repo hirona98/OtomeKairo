@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -244,7 +245,7 @@ class RelationIndexTests(unittest.TestCase):
     def test_schema_version_sixteen_is_rejected_without_migration(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root_dir = Path(temp_dir)
-            with sqlite3.connect(root_dir / "memory.db") as conn:
+            with closing(sqlite3.connect(root_dir / "memory.db")) as conn, conn:
                 conn.execute("PRAGMA user_version = 16")
 
             with self.assertRaisesRegex(RuntimeError, "Expected 19"):
