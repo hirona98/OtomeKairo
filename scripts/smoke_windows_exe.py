@@ -115,6 +115,10 @@ def run_smoke(source_dir: Path) -> None:
     if not source_exe.is_file():
         raise SystemExit(f"OtomeKairo.exe not found in source directory: {source_dir}")
 
+    api_set_dlls = sorted((source_dir / "_internal").rglob("api-ms-win-core-*.dll"))
+    if api_set_dlls:
+        raise RuntimeError(f"Windows API Set DLLs are bundled: {len(api_set_dlls)} ({api_set_dlls[0].name}, ...)")
+
     with tempfile.TemporaryDirectory(prefix="otomekairo-win-smoke-") as temp_root_str:
         temp_root = Path(temp_root_str)
         portable_dir = temp_root / "portable" / "OtomeKairo"

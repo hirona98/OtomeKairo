@@ -157,9 +157,10 @@ if os.name == "nt":
     for dest_name, src_path, kind in a.binaries:
         dest_path = Path(dest_name)
         dll_name = dest_path.name.lower()
-        # Windows 10/11 が提供する Universal CRT を使用する。
+        # Windows 10/11 が提供する Universal CRT と API Set を使用する。
         if dll_name == "ucrtbase.dll" or (
-            dll_name.startswith("api-ms-win-crt-") and dll_name.endswith(".dll")
+            dll_name.startswith(("api-ms-win-core-", "api-ms-win-crt-"))
+            and dll_name.endswith(".dll")
         ):
             continue
         if dest_path.parent == Path(".") and dll_name in msvc_runtime_dlls:
