@@ -13,6 +13,10 @@ from otomekairo.llm.client import LLMClient
 from otomekairo.llm.contexts import AutonomousStepContext, CurrentInput, DecisionContext, PersonaContext
 from otomekairo.llm.contracts import LLMError, validate_memory_interpretation_contract
 from otomekairo.llm.prompts import build_autonomous_step_messages, build_decision_messages
+from otomekairo.llm.schemas import (
+    _episode_affect_schema,
+    memory_reflection_self_profile_response_format,
+)
 from otomekairo.llm.self_profile_reflection import (
     validate_self_profile_reflection_contract,
     validate_self_profile_reflection_review_contract,
@@ -224,6 +228,11 @@ def test_self_preference_grounding_requires_speech_and_external_primary_source()
     with pytest.raises(ValueError, match="scope=self"):
         validate_memory_grounding(wrong_scope, sources)
 
+    # polarity 欠落は拒否
+    missing_polarity = {**valid_candidate, "qualifiers_hint": {}}
+    with pytest.raises(ValueError, match="polarity"):
+        validate_memory_grounding(missing_polarity, sources)
+
 
 def test_turn_consolidation_rejects_tendency_and_saves_self_preference_as_inferred(tmp_path: Path):
     # tendency は同期 memory_interpretation 契約で拒否される
@@ -331,7 +340,7 @@ def test_turn_consolidation_rejects_tendency_and_saves_self_preference_as_inferr
         },
     ]
     store.append_events(events=turn_events)
-    consolidator.consolidate_turn(
+    turn_trace, _ = consolidator.consolidate_turn(
         state=state,
         cycle_id=cycle_id,
         finished_at="2026-12-01T10:00:02+09:00",
@@ -356,6 +365,7 @@ def test_turn_consolidation_rejects_tendency_and_saves_self_preference_as_inferr
     assert stored[0]["confidence"] <= 0.72
     assert stored[0]["qualifiers"]["source"] == "self_preference"
     assert stored[0]["qualifiers"]["polarity"] == "positive"
+    assert stored[0]["qualifiers"]["supporting_episode_ids"] == [turn_trace["episode_id"]]
 
     # 2ターン目の memory_context.self_preferences に渡る
     cycle2 = store.allocate_id("cycle")
@@ -729,6 +739,46 @@ def test_self_profile_reflection_contract_enforces_min_episodes():
 
     with pytest.raises(LLMError, match="不足した candidate_ref"):
         validate_self_profile_reflection_review_contract({"reviews": []}, candidate_refs=["self_profile:0"])
+
+    # reinforce は既存の supporting_episode_ids に含まれない新しいエピソードを必須とする
+    reinforce_source_pack = {
+        "existing_self_preferences": [
+            {"memory_unit_id": "memory_unit:1", "supporting_episode_ids": ["episode:1"]},
+        ],
+        "existing_self_tendencies": [],
+        "episodes": [{"episode_id": "episode:1"}, {"episode_id": "episode:2"}],
+        "source_events": {"event:1": {}, "event:2": {}},
+    }
+    duplicate_reinforce = {
+        "updates": [
+            {
+                "memory_type": "preference",
+                "operation": "reinforce",
+                "target_memory_ref": "memory_unit:1",
+                "predicate_hint": None,
+                "object_hint": None,
+                "polarity": None,
+                "summary_text": None,
+                "evidence_episode_refs": ["episode:1"],
+                "evidence_event_refs": ["event:1"],
+                "persona_alignment_note": None,
+                "reason_summary": "既知エピソードのみ。",
+            }
+        ]
+    }
+    with pytest.raises(LLMError, match="新しいエピソード"):
+        validate_self_profile_reflection_contract(duplicate_reinforce, source_pack=reinforce_source_pack)
+
+    fresh_reinforce = {
+        "updates": [
+            {
+                **duplicate_reinforce["updates"][0],
+                "evidence_episode_refs": ["episode:2"],
+                "evidence_event_refs": ["event:2"],
+            }
+        ]
+    }
+    validate_self_profile_reflection_contract(fresh_reinforce, source_pack=reinforce_source_pack)
 
 
 def test_recall_excludes_tendency_and_decision_autonomous_prompts_receive_self_profile_context(tmp_path: Path):
@@ -1141,13 +1191,15 @@ def test_self_profile_inferred_tendency_and_reflective_preference_require_new_re
     assert profile2["tendencies"][0]["status"] == "inferred"
     assert profile2["preferences"][0]["status"] == "inferred"
 
-    # Run 3: 作成時と同じ既存エピソードだけを参照した reinforce では confirmed に昇格しない
+    # Run 3: 作成時と同じ既存エピソードだけを参照した reinforce は契約違反として拒否されスコアも増えない
     t7 = (base + timedelta(days=2)).isoformat(timespec="seconds")
     ep7, ev7 = _seed_episode_with_events(
         store, memory_set_id="memory_set:default", created_at=t7,
         user_text="今夜もゆっくり話そう", assistant_text="うん、最後まで聞くね。",
         summary_text="夜に落ち着いて話を聞いた。", salience=0.9,
     )
+    prev_tendency_conf = profile2["tendencies"][0]["confidence"]
+    prev_pref_conf = profile2["preferences"][0]["confidence"]
     llm.generate_memory_reflection_self_profile.return_value = {
         "updates": [
             {
@@ -1184,14 +1236,19 @@ def test_self_profile_inferred_tendency_and_reflective_preference_require_new_re
         episode=ep7,
         memory_actions=[],
     )
-    assert run3["self_profile_reflection"]["adopted_count"] == 2
+    assert run3["self_profile_reflection"]["result_status"] == "failed"
+    assert run3["self_profile_reflection"]["failure_stage"] == "generate_self_profile_updates"
+    assert "新しいエピソード" in run3["self_profile_reflection"]["failure_reason"]
+    assert run3["self_profile_reflection"]["adopted_count"] == 0
     profile3 = build_self_profile_inspection(
         store=store, memory_set_id="memory_set:default", current_time=t7,
     )
     assert profile3["tendencies"][0]["status"] == "inferred"
     assert profile3["preferences"][0]["status"] == "inferred"
+    assert profile3["tendencies"][0]["confidence"] == prev_tendency_conf
+    assert profile3["preferences"][0]["confidence"] == prev_pref_conf
 
-    # Run 4: 新しいエピソード（ep7）を添えて独立照合を通過した reinforce で confirmed へ昇格する
+    # Run 4: 新しいエピソード（ep7, ep8）を添えて独立照合を通過した reinforce で confirmed へ昇格する
     t8 = (base + timedelta(days=3)).isoformat(timespec="seconds")
     ep8, ev8 = _seed_episode_with_events(
         store, memory_set_id="memory_set:default", created_at=t8,
@@ -1240,3 +1297,203 @@ def test_self_profile_inferred_tendency_and_reflective_preference_require_new_re
     )
     assert profile4["tendencies"][0]["status"] == "confirmed"
     assert profile4["preferences"][0]["status"] == "confirmed"
+
+
+def test_self_profile_reflection_does_not_starve_when_every_turn_runs_reflection(tmp_path: Path, monkeypatch):
+    import otomekairo.memory.reflection.consolidator as refl_consolidator_mod
+
+    store, state = _make_store_and_state(tmp_path)
+    llm = Mock(spec=LLMClient)
+    llm.generate_memory_reflection_summary.side_effect = lambda **kw: {
+        "summaries": [{"scope_ref": s["scope_ref"], "summary_text": None} for s in kw["source_pack"]["scopes"]]
+    }
+    captured_packs: list[dict] = []
+
+    def fake_sp(**kw):
+        captured_packs.append(kw["source_pack"])
+        return {"updates": []}
+
+    llm.generate_memory_reflection_self_profile.side_effect = fake_sp
+    consolidator = MemoryConsolidator(store=store, llm=llm)
+    consolidator.vector_indexer.sync = Mock()
+
+    current_time = {"value": "2026-10-10T21:00:05+09:00"}
+    monkeypatch.setattr(refl_consolidator_mod, "now_iso", lambda: current_time["value"])
+
+    # Turn 1: 毎ターン relationship_change で一般内省が発火するが、1件目では自己内省は skipped
+    ep1, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-10T21:00:00+09:00",
+        user_text="1", assistant_text="a", salience=0.85,
+    )
+    r1 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-10T21:00:00+09:00", episode=ep1, memory_actions=[],
+    )
+    assert r1["started"] is True
+    assert r1["self_profile_reflection"]["result_status"] == "skipped"
+
+    # Turn 2: 前回自己内省以降に 2 件目が溜まったので飢餓せず発火する
+    current_time["value"] = "2026-10-11T21:00:05+09:00"
+    ep2, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-11T21:00:00+09:00",
+        user_text="2", assistant_text="b", salience=0.85,
+    )
+    r2 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-11T21:00:00+09:00", episode=ep2, memory_actions=[],
+    )
+    assert r2["self_profile_reflection"]["result_status"] == "no_change"
+    assert set(captured_packs[0]["new_episode_ids"]) == {ep1["episode_id"], ep2["episode_id"]}
+
+    # Turn 3: Turn 2 で自己内省が走ったので新規 1 件では skipped
+    current_time["value"] = "2026-10-12T21:00:05+09:00"
+    ep3, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-12T21:00:00+09:00",
+        user_text="3", assistant_text="c", salience=0.85,
+    )
+    r3 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-12T21:00:00+09:00", episode=ep3, memory_actions=[],
+    )
+    assert r3["self_profile_reflection"]["result_status"] == "skipped"
+
+    # Turn 4: 新規 2 件（ep3, ep4）が溜まったので再度発火する
+    current_time["value"] = "2026-10-13T21:00:05+09:00"
+    ep4, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-13T21:00:00+09:00",
+        user_text="4", assistant_text="d", salience=0.85,
+    )
+    r4 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-13T21:00:00+09:00", episode=ep4, memory_actions=[],
+    )
+    assert r4["self_profile_reflection"]["result_status"] == "no_change"
+    assert set(captured_packs[1]["new_episode_ids"]) == {ep3["episode_id"], ep4["episode_id"]}
+
+
+def test_self_profile_and_affect_schemas_include_guidance_descriptions():
+    sp_schema = memory_reflection_self_profile_response_format()["json_schema"]["schema"]
+    item_props = sp_schema["properties"]["updates"]["items"]["properties"]
+    assert "null" in item_props["object_hint"].get("description", "")
+    assert "tendency" in item_props["object_hint"].get("description", "")
+
+    affect_schema = _episode_affect_schema()
+    assert "英語小文字" in affect_schema["properties"]["affect_label"].get("description", "")
+
+
+def test_inferred_self_profile_dormants_by_age_regardless_of_salience_while_confirmed_persists(
+    tmp_path: Path, monkeypatch
+):
+    import otomekairo.memory.reflection.consolidator as refl_consolidator_mod
+
+    store, state = _make_store_and_state(tmp_path)
+    high_sal_inferred_pref = _seed_self_unit(
+        store, memory_set_id="memory_set:default", memory_type="preference",
+        predicate="old_inferred_pref", summary_text="35日間未再確認の仮の好み。",
+        status="inferred", confidence=0.72, salience=0.78,
+        qualifiers={"polarity": "positive"}, formed_at="2026-10-10T21:00:00+09:00",
+    )
+    high_sal_inferred_tendency = _seed_self_unit(
+        store, memory_set_id="memory_set:default", memory_type="tendency",
+        predicate="old_inferred_tendency", summary_text="49日間未再確認の仮の傾向。",
+        status="inferred", confidence=0.68, salience=0.64,
+        formed_at="2026-10-10T21:00:00+09:00",
+    )
+    confirmed_pref = _seed_self_unit(
+        store, memory_set_id="memory_set:default", memory_type="preference",
+        predicate="confirmed_pref", summary_text="確定済みの好み。",
+        status="confirmed", confidence=0.86, salience=0.75,
+        qualifiers={"polarity": "positive"},
+        formed_at="2026-10-10T21:00:00+09:00", last_confirmed_at="2026-10-15T21:00:00+09:00",
+    )
+    confirmed_tendency = _seed_self_unit(
+        store, memory_set_id="memory_set:default", memory_type="tendency",
+        predicate="confirmed_tendency", summary_text="確定済みの性格傾向。",
+        status="confirmed", confidence=0.86, salience=0.72,
+        formed_at="2026-10-10T21:00:00+09:00", last_confirmed_at="2026-10-15T21:00:00+09:00",
+    )
+
+    monkeypatch.setattr(refl_consolidator_mod, "now_iso", lambda: "2026-12-05T22:00:05+09:00")
+    ep, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-12-05T22:00:00+09:00",
+        user_text="久しぶり", assistant_text="おかえり！", salience=0.85,
+    )
+    llm = Mock(spec=LLMClient)
+    llm.generate_memory_reflection_summary.side_effect = lambda **kw: {
+        "summaries": [{"scope_ref": s["scope_ref"], "summary_text": None} for s in kw["source_pack"]["scopes"]]
+    }
+    consolidator = MemoryConsolidator(store=store, llm=llm)
+    consolidator.vector_indexer.sync = Mock()
+
+    consolidator.reflective.run(
+        state=state, finished_at="2026-12-05T22:00:00+09:00", episode=ep, memory_actions=[],
+    )
+    profile = build_self_profile_inspection(
+        store=store, memory_set_id="memory_set:default", current_time="2026-12-05T22:05:00+09:00",
+    )
+    active_pref_ids = [item["memory_unit_id"] for item in profile["preferences"]]
+    active_tendency_ids = [item["memory_unit_id"] for item in profile["tendencies"]]
+    assert high_sal_inferred_pref["memory_unit_id"] not in active_pref_ids
+    assert high_sal_inferred_tendency["memory_unit_id"] not in active_tendency_ids
+    assert confirmed_pref["memory_unit_id"] in active_pref_ids
+    assert confirmed_tendency["memory_unit_id"] in active_tendency_ids
+
+
+def test_reflective_affect_state_aggregates_multi_day_case_insensitive_topic_without_double_update(
+    tmp_path: Path, monkeypatch
+):
+    import otomekairo.memory.reflection.consolidator as refl_consolidator_mod
+
+    store, state = _make_store_and_state(tmp_path)
+    llm = Mock(spec=LLMClient)
+    llm.generate_memory_reflection_summary.side_effect = lambda **kw: {
+        "summaries": [{"scope_ref": s["scope_ref"], "summary_text": None} for s in kw["source_pack"]["scopes"]]
+    }
+    llm.generate_memory_reflection_self_profile.return_value = {"updates": []}
+    consolidator = MemoryConsolidator(store=store, llm=llm)
+    consolidator.vector_indexer.sync = Mock()
+
+    current_time = {"value": "2026-10-10T21:00:05+09:00"}
+    monkeypatch.setattr(refl_consolidator_mod, "now_iso", lambda: current_time["value"])
+
+    # Day 1: topic 感情 1 件目（大文字混じり 'Calm'）→ 内省が走るが 1 件なので未作成
+    ep1, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-10T21:00:00+09:00",
+        user_text="ほうじ茶", assistant_text="落ち着くね", salience=0.85,
+        episode_affects=[{
+            "target_scope_type": "topic", "target_scope_key": "topic:hojicha",
+            "affect_label": "Calm", "vad": {"v": 0.6, "a": -0.2, "d": 0.2},
+            "intensity": 0.7, "confidence": 0.85, "summary_text": "ほうじ茶で落ち着いた。",
+        }],
+    )
+    r1 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-10T21:00:00+09:00", episode=ep1, memory_actions=[],
+    )
+    assert r1["affect_state_update"]["created_affect_state_ids"] == []
+
+    # Day 3（48時間後）: topic 感情 2 件目（小文字 'calm'）→ 14日窓で合算されて affect_state が作成される
+    current_time["value"] = "2026-10-12T21:00:05+09:00"
+    ep2, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-12T21:00:00+09:00",
+        user_text="またほうじ茶", assistant_text="ほっとするね", salience=0.85,
+        episode_affects=[{
+            "target_scope_type": "topic", "target_scope_key": "topic:hojicha",
+            "affect_label": "calm", "vad": {"v": 0.7, "a": -0.2, "d": 0.2},
+            "intensity": 0.8, "confidence": 0.9, "summary_text": "再びほうじ茶で落ち着いた。",
+        }],
+    )
+    r2 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-12T21:00:00+09:00", episode=ep2, memory_actions=[],
+    )
+    assert len(r2["affect_state_update"]["created_affect_state_ids"]) == 1
+    affects = store.list_affect_states_for_context(memory_set_id="memory_set:default", limit=10)
+    topic_affect = next(a for a in affects if a["target_scope_key"] == "topic:hojicha")
+    assert topic_affect["affect_label"] == "calm"
+
+    # Day 4: 新しい topic 感情がない回は過去エピソードで二重更新されない
+    current_time["value"] = "2026-10-13T21:00:05+09:00"
+    ep3, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-13T21:00:00+09:00",
+        user_text="散歩した", assistant_text="いいね", salience=0.85,
+    )
+    r3 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-13T21:00:00+09:00", episode=ep3, memory_actions=[],
+    )
+    assert r3["affect_state_update"]["updated_affect_state_ids"] == []
+    assert r3["affect_state_update"]["result_status"] == "no_change"

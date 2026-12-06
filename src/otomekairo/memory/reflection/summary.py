@@ -914,12 +914,12 @@ class MemoryReflectionSummaryMixin:
                     if memory_type == "tendency"
                     else REFLECTION_INFERRED_SELF_PREFERENCE_DORMANT_AFTER_DAYS
                 )
-                salience_threshold = 0.45
+                salience_threshold = None
                 reason = f"reflective consolidation で長期間未再確認の inferred な自己 {memory_type} を dormant 化したため。"
             else:
                 continue
 
-            if float(unit.get("salience", 0.0)) > salience_threshold:
+            if salience_threshold is not None and float(unit.get("salience", 0.0)) > salience_threshold:
                 continue
             if days_since(unit.get("last_confirmed_at") or unit.get("formed_at"), finished_at) < dormant_after_days:
                 continue

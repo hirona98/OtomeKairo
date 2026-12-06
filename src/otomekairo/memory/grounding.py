@@ -162,6 +162,10 @@ def validate_memory_grounding(candidate: dict[str, Any], sources: list[dict[str,
             raise ValueError(
                 "self_preference は scope=self, subject_hint=self, memory_type=preference の自己の好み候補に限定されます。"
             )
+        if candidate["qualifiers_hint"].get("polarity") not in {"positive", "negative", "neutral"}:
+            raise ValueError(
+                "self_preference では qualifiers_hint.polarity に positive / negative / neutral のいずれかを指定してください。"
+            )
     if sources is None:
         return
     by_ref = {source["ref"]: source for source in sources}

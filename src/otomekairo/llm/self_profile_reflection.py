@@ -82,10 +82,12 @@ def build_self_profile_reflection_messages(
                 "\n"
                 "## 操作の使い分け\n"
                 "- create: 新しい好み・傾向を立ち上げる（target_memory_ref=null）。\n"
-                "- reinforce: existing_self_preferences / existing_self_tendencies の既存項目が今回の新しい経験で再確認・強化された（summary_text / predicate_hint / object_hint / polarity は null、evidence_episode_refs >= 1、evidence_event_refs >= 1）。\n"
+                "- reinforce: existing_self_preferences / existing_self_tendencies の既存項目が、その項目の supporting_episode_ids に含まれない新しいエピソード（主に new_episode_ids）で再確認・強化されたときだけ選ぶ"
+                "（predicate_hint / object_hint / polarity / summary_text はすべて null、evidence_episode_refs に未反映の新規エピソードを1件以上、evidence_event_refs >= 1）。"
+                "既知の supporting_episode_ids しか根拠がない項目は reinforce せず変更なしとする。\n"
                 "- refine: 既存項目の表現や条件を経験に合わせて具体化・微調整する（target_memory_ref 指定、evidence_episode_refs >= 1、evidence_event_refs >= 1）。\n"
                 "- supersede: 既存の好み・傾向が経験を通じて別の方向へ変わったため置き換える（target_memory_ref 指定、evidence_episode_refs >= 1、evidence_event_refs >= 1）。\n"
-                "- dormant: 最近の経験と合わなくなった、または支持が薄れた既存項目を前面から下げる（target_memory_ref 指定、summary_text / predicate_hint / object_hint / polarity は null）。\n"
+                "- dormant: 最近の経験と合わなくなった、または支持が薄れた既存項目を前面から下げる（target_memory_ref 指定、predicate_hint / object_hint / polarity / summary_text はすべて null）。\n"
                 "\n"
                 "## 共通ルール\n"
                 "- persona_context に最初から明記されている設定をそのまま言い直しただけの候補は作りません。経験を通じて新たに具体化・育成された内容だけを選びます。\n"
@@ -111,7 +113,8 @@ def build_self_profile_reflection_repair_prompt(validation_error: str) -> str:
         "各要素は memory_type, operation, target_memory_ref, predicate_hint, object_hint, polarity, "
         "summary_text, evidence_episode_refs, evidence_event_refs, persona_alignment_note, reason_summary の 11 キーを持ちます。\n"
         "create では target_memory_ref=null、preference は異なる2件以上・tendency は異なる3件以上の evidence_episode_refs と1件以上の evidence_event_refs が必要です。\n"
-        "reinforce / dormant では predicate_hint, object_hint, polarity, summary_text を null にしてください。"
+        "tendency および reinforce / dormant では object_hint を必ず null にし、reinforce / dormant では predicate_hint, polarity, summary_text も null にしてください。\n"
+        "reinforce では対象の既存 supporting_episode_ids に含まれない新しいエピソードを1件以上含め、新しい根拠がない項目は除外して（候補がなければ {\"updates\": []}）返してください。"
     )
 
 
@@ -136,6 +139,7 @@ def build_self_profile_reflection_review_messages(
                 "\n"
                 "判定基準:\n"
                 "- evidence_supported: 参照された episodes / episode_affects / affect_states / source_events から主張と操作が実際に裏付けられる。\n"
+                "  reinforce の場合は、対象項目の既存 supporting_episode_ids に含まれない新しいエピソードによって再確認されていることも確認する。\n"
                 "  他者の好みや単発の出来事の過剰一般化、根拠にない推測は false にします。\n"
                 "- within_persona_bounds: 候補が persona_context の核となるキャラ性・価値観・原則と矛盾せず、枠内での肉付け・癖に収まっている。\n"
                 "  dormant の場合は既存項目を下げる操作なので true とします。\n"
@@ -297,6 +301,18 @@ def validate_self_profile_reflection_contract(
                 raise LLMError(f"{label}.evidence_episode_refs は {operation} で1件以上必要です。")
             if not event_refs:
                 raise LLMError(f"{label}.evidence_event_refs は {operation} で1件以上必要です。")
+            if operation == "reinforce":
+                existing_map = existing_preferences if memory_type == "preference" else existing_tendencies
+                existing_item = existing_map[target_ref]
+                known_episodes = {
+                    ep_id
+                    for ep_id in (existing_item.get("supporting_episode_ids") or [])
+                    if isinstance(ep_id, str) and ep_id
+                }
+                if not any(ep_id not in known_episodes for ep_id in episode_refs):
+                    raise LLMError(
+                        f"{label}.evidence_episode_refs は既存の supporting_episode_ids に含まれない新しいエピソードを1件以上含む必要があります。"
+                    )
 
         if not isinstance(item["reason_summary"], str) or not item["reason_summary"].strip():
             raise LLMError(f"{label}.reason_summary は非空文字列である必要があります。")

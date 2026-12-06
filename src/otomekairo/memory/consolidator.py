@@ -211,10 +211,18 @@ class MemoryConsolidator:
             if candidate_payload["grounding"]["retention"] == "episode_only":
                 continue
             candidate = grounded_candidate(candidate_payload, evidence_sources)
-            if provenance:
+            extra_qualifiers: dict[str, Any] = dict(provenance or {})
+            if (
+                candidate.get("scope") == "self"
+                and candidate.get("memory_type") == "preference"
+                and isinstance(episode.get("episode_id"), str)
+                and episode["episode_id"]
+            ):
+                extra_qualifiers["supporting_episode_ids"] = [episode["episode_id"]]
+            if extra_qualifiers:
                 candidate["qualifiers_hint"] = {
                     **candidate.get("qualifiers_hint", {}),
-                    **provenance,
+                    **extra_qualifiers,
                 }
             candidates.append(candidate)
         prior_actions = [*correction_actions, *commitment_update_actions]
@@ -997,14 +1005,15 @@ class MemoryConsolidator:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         # 記録
+        affect_label = str(payload["affect_label"]).strip().lower()
         return {
             "episode_affect_id": self.store.allocate_id("episode_affect"),
             "memory_set_id": memory_set_id,
             "episode_id": episode_id,
             "target_scope_type": payload["target_scope_type"],
             "target_scope_key": payload["target_scope_key"],
-            "affect_label": payload["affect_label"],
-            "summary_text": optional_text(payload.get("summary_text")) or payload["affect_label"],
+            "affect_label": affect_label,
+            "summary_text": optional_text(payload.get("summary_text")) or affect_label,
             "vad": self._build_vad(payload.get("vad")),
             "intensity": clamp_score(payload["intensity"]),
             "confidence": clamp_score(payload["confidence"]),

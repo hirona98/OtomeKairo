@@ -172,6 +172,7 @@ def _qualifiers_hint_shape_instruction() -> str:
         "object には必要なら negates_previous, replace_prior, allow_parallel, polarity, commitment_actor, scope_duration, "
         "commitment_focus, valid_from, valid_to を入れます。"
         "memory_type=commitment のときは qualifiers_hint.commitment_actor に履行主体（self / mutual / other）を必ず入れ、commitment 以外の候補には入れません。"
+        "support_kind=self_preference のときは qualifiers_hint.polarity に positive / negative / neutral のいずれかを必ず入れます。"
         "valid_from / valid_to などの機械用日時は、始点や終点を特定できる場合に offset 付き ISO 8601 で表します。"
         "日付や期間だけ分かる情報は自然文の時期として保持し、特定できない日時はキーを省略するか null にします。"
     )
@@ -2121,7 +2122,10 @@ def _build_memory_interpretation_system_prompt() -> str:
         + _memory_object_hint_instruction()
         + "scope は self / entity / topic / relationship / world です。self の subject_hint は self、人物の entity は入力の person_ref、場所と道具は place:/tool:、topic は topic:<key>、relationship は self|<person_ref> にします。自己のその回の関心を人物の性質や関係全体の継続理解へ広げず、その経験の主体に沿って記述します。\n"
         "episode と episode_affects の scope_key は、self/world なら同名、entity は person:/place:/tool:、topic は topic:<key>、relationship は self|<person_ref> です。episode_series_id は通常 null です。\n"
-        "episode_affects は今回の具体的な気分変化を表します。自己の内的反応は target_scope_type=self / target_scope_key=self で0または1件、人物との距離や関係の温度は relationship とします。普段の人格や口調は感情変化とは分けます。感情が読めなければ空配列です。最大4件とし、同じ target_scope_type / target_scope_key / affect_label は重複させません。vad は v,a,d が -1〜1、intensity と confidence は0〜1の数値です。"
+        "episode_affects は今回の具体的な気分変化を表します。自己の内的反応は target_scope_type=self / target_scope_key=self で0または1件、"
+        "人物との距離や関係の温度は relationship、具体的な人物・場所・道具は entity、話題・活動・雰囲気は topic、外界や場の空気は world を使い分けます。"
+        "affect_label は短い英語小文字スネークケース（例: joy, warmth, trust, calm, curiosity, empathy, gratitude, concern, anxiety, tension, sadness, discomfort, caution）で表記を統一します。"
+        "普段の人格や口調は感情変化とは分けます。感情が読めなければ空配列です。最大4件とし、同じ target_scope_type / target_scope_key / affect_label は重複させません。vad は v,a,d が -1〜1、intensity と confidence は0〜1の数値です。"
     )
 
 

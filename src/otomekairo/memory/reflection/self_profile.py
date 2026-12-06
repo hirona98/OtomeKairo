@@ -92,18 +92,10 @@ class MemoryReflectionSelfProfileMixin:
     def _should_run_self_profile_reflection(
         self,
         *,
-        window_episodes: list[dict[str, Any]],
-        memory_actions: list[dict[str, Any]],
+        new_episodes: list[dict[str, Any]],
         affect_state_updates: list[dict[str, Any]],
     ) -> bool:
-        if len(window_episodes) >= REFLECTION_SELF_PROFILE_MIN_TRIGGER_EPISODES:
-            return True
-        if any(
-            isinstance(action.get("memory_unit"), dict)
-            and action["memory_unit"].get("scope_type") == "self"
-            and action["memory_unit"].get("memory_type") == "preference"
-            for action in memory_actions
-        ):
+        if len(new_episodes) >= REFLECTION_SELF_PROFILE_MIN_TRIGGER_EPISODES:
             return True
         if any(
             isinstance(record, dict) and record.get("update_kind") in {"created", "updated"}
@@ -117,17 +109,25 @@ class MemoryReflectionSelfProfileMixin:
         *,
         memory_set_id: str,
         finished_at: str,
-        window_episodes: list[dict[str, Any]],
-        memory_actions: list[dict[str, Any]],
         affect_state_updates: list[dict[str, Any]],
         mood_state: dict[str, Any],
         affect_states: list[dict[str, Any]],
         reflection_model_config: dict[str, Any],
         selected_persona: dict[str, Any],
     ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        latest_self_profile_run = self.store.get_latest_self_profile_reflection_run(memory_set_id)
+        sp_since_iso = (
+            latest_self_profile_run["finished_at"]
+            if isinstance(latest_self_profile_run, dict)
+            else None
+        )
+        new_episodes = self.store.list_episodes_for_reflection(
+            memory_set_id=memory_set_id,
+            since_iso=sp_since_iso,
+            limit=REFLECTION_SELF_PROFILE_EPISODE_LIMIT,
+        )
         if not self._should_run_self_profile_reflection(
-            window_episodes=window_episodes,
-            memory_actions=memory_actions,
+            new_episodes=new_episodes,
             affect_state_updates=affect_state_updates,
         ):
             return [], self._empty_self_profile_reflection("skipped")
@@ -194,10 +194,16 @@ class MemoryReflectionSelfProfileMixin:
             if affect.get("episode_id") in episode_by_id
         ][:REFLECTION_SELF_PROFILE_AFFECT_LIMIT]
 
+        new_episode_ids = [
+            ep["episode_id"]
+            for ep in new_episodes
+            if isinstance(ep, dict) and isinstance(ep.get("episode_id"), str) and ep["episode_id"] in episode_by_id
+        ]
         source_pack = self._build_self_profile_source_pack(
             existing_preferences=existing_preferences,
             existing_tendencies=existing_tendencies,
             episodes=recent_episodes,
+            new_episode_ids=new_episode_ids,
             episode_affects=filtered_affects,
             affect_states=affect_states,
             mood_state=mood_state,
@@ -378,28 +384,31 @@ class MemoryReflectionSelfProfileMixin:
         existing_preferences: list[dict[str, Any]],
         existing_tendencies: list[dict[str, Any]],
         episodes: list[dict[str, Any]],
+        new_episode_ids: list[str],
         episode_affects: list[dict[str, Any]],
         affect_states: list[dict[str, Any]],
         mood_state: dict[str, Any],
         events_by_id: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
+        episode_ids_by_cycle = self._episode_ids_by_cycle(episodes)
         source_events = {
             event_id: _format_source_event_for_self_profile(event)
             for event_id, event in events_by_id.items()
         }
         return {
             "existing_self_preferences": [
-                self._compact_existing_self_profile_unit(unit)
+                self._compact_existing_self_profile_unit(unit, episode_ids_by_cycle=episode_ids_by_cycle)
                 for unit in existing_preferences
             ],
             "existing_self_tendencies": [
-                self._compact_existing_self_profile_unit(unit)
+                self._compact_existing_self_profile_unit(unit, episode_ids_by_cycle=episode_ids_by_cycle)
                 for unit in existing_tendencies
             ],
             "tendency_capacity": {
                 "max_active": SELF_TENDENCY_MAX_ACTIVE,
                 "current_active_count": len(existing_tendencies),
             },
+            "new_episode_ids": list(new_episode_ids),
             "episodes": [
                 {
                     "episode_id": episode["episode_id"],
@@ -443,7 +452,40 @@ class MemoryReflectionSelfProfileMixin:
             "source_events": source_events,
         }
 
-    def _compact_existing_self_profile_unit(self, unit: dict[str, Any]) -> dict[str, Any]:
+    def _episode_ids_by_cycle(self, episodes: list[dict[str, Any]]) -> dict[str, list[str]]:
+        mapping: dict[str, list[str]] = {}
+        for episode in episodes:
+            if not isinstance(episode, dict):
+                continue
+            ep_id = episode.get("episode_id")
+            cycle_id = episode.get("cycle_id")
+            if isinstance(ep_id, str) and ep_id and isinstance(cycle_id, str) and cycle_id:
+                bucket = mapping.setdefault(cycle_id, [])
+                if ep_id not in bucket:
+                    bucket.append(ep_id)
+        return mapping
+
+    def _known_supporting_episode_ids(
+        self,
+        unit: dict[str, Any],
+        *,
+        episode_ids_by_cycle: dict[str, list[str]],
+    ) -> list[str]:
+        qualifiers = unit.get("qualifiers") if isinstance(unit.get("qualifiers"), dict) else {}
+        known = _unique_strings(qualifiers.get("supporting_episode_ids", []))
+        for cycle_id in unit.get("evidence_cycle_ids") or []:
+            if isinstance(cycle_id, str) and cycle_id in episode_ids_by_cycle:
+                for ep_id in episode_ids_by_cycle[cycle_id]:
+                    if ep_id not in known:
+                        known.append(ep_id)
+        return known
+
+    def _compact_existing_self_profile_unit(
+        self,
+        unit: dict[str, Any],
+        *,
+        episode_ids_by_cycle: dict[str, list[str]],
+    ) -> dict[str, Any]:
         qualifiers = unit.get("qualifiers") if isinstance(unit.get("qualifiers"), dict) else {}
         item: dict[str, Any] = {
             "memory_unit_id": unit["memory_unit_id"],
@@ -455,6 +497,10 @@ class MemoryReflectionSelfProfileMixin:
             "salience": round(clamp_score(unit.get("salience")), 2),
             "formed_time_label": self._reflective_time_label(unit.get("formed_at")),
             "last_confirmed_time_label": self._reflective_time_label(unit.get("last_confirmed_at")),
+            "supporting_episode_ids": self._known_supporting_episode_ids(
+                unit,
+                episode_ids_by_cycle=episode_ids_by_cycle,
+            ),
         }
         if unit["memory_type"] == "preference":
             item["object_ref_or_value"] = unit.get("object_ref_or_value")
@@ -532,14 +578,30 @@ class MemoryReflectionSelfProfileMixin:
             ]
 
         if operation == "reinforce":
-            existing_supporting_episodes = _unique_strings(existing_qualifiers.get("supporting_episode_ids", []))
+            episode_ids_by_cycle = self._episode_ids_by_cycle(list(episode_by_id.values()))
+            existing_supporting_episodes = self._known_supporting_episode_ids(
+                existing,
+                episode_ids_by_cycle=episode_ids_by_cycle,
+            )
+            existing_supporting_set = set(existing_supporting_episodes)
+            existing_cycle_set = {
+                cid for cid in (existing.get("evidence_cycle_ids") or []) if isinstance(cid, str) and cid
+            }
+            new_supporting_episodes = [
+                ep_id
+                for ep_id in episode_refs
+                if ep_id not in existing_supporting_set
+                and (
+                    episode_by_id.get(ep_id, {}).get("cycle_id") not in existing_cycle_set
+                    or not episode_by_id.get(ep_id, {}).get("cycle_id")
+                )
+            ]
+            if not new_supporting_episodes:
+                return []
             supporting_episodes = _unique_strings([
                 *existing_supporting_episodes,
                 *episode_refs,
             ])
-            new_supporting_episodes = [
-                ep_id for ep_id in episode_refs if ep_id not in set(existing_supporting_episodes)
-            ]
             merged_cycles = merged_cycle_ids(existing.get("evidence_cycle_ids", []), cycle_ids)
             support_count = max(len(supporting_episodes), len(merged_cycles))
             confirm_threshold = (
@@ -547,18 +609,10 @@ class MemoryReflectionSelfProfileMixin:
                 if memory_type == "tendency"
                 else REFLECTION_SELF_PROFILE_PREFERENCE_CONFIRM_EPISODES
             )
-            requires_new_episode = (
-                memory_type == "tendency"
-                or existing_qualifiers.get("source") == "reflective_self_profile"
-            )
             next_status = existing["status"]
             next_confidence = min(1.0, max(clamp_score(existing.get("confidence")) + 0.1, 0.72))
             next_salience = min(1.0, max(clamp_score(existing.get("salience")) + 0.08, 0.66))
-            if (
-                existing["status"] == "inferred"
-                and support_count >= confirm_threshold
-                and (not requires_new_episode or bool(new_supporting_episodes))
-            ):
+            if existing["status"] == "inferred" and support_count >= confirm_threshold:
                 next_status = "confirmed"
                 next_confidence = max(next_confidence, 0.8)
                 next_salience = max(next_salience, 0.7)

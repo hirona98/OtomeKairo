@@ -968,6 +968,26 @@ class SQLiteMemoryStore(
             return None
         return json.loads(row["payload_json"])
 
+    def get_latest_self_profile_reflection_run(
+        self,
+        memory_set_id: str,
+    ) -> dict[str, Any] | None:
+        with self._memory_db_read() as conn:
+            row = conn.execute(
+                """
+                SELECT payload_json
+                FROM reflection_runs
+                WHERE memory_set_id = ?
+                  AND json_extract(payload_json, '$.self_profile_reflection.result_status') IN ('updated', 'no_change')
+                ORDER BY finished_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (memory_set_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return json.loads(row["payload_json"])
+
     def list_reflection_scopes_without_summary(self, memory_set_id: str) -> set[tuple[str, str]]:
         with self._memory_db_read() as conn:
             rows = conn.execute(

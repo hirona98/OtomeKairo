@@ -6,13 +6,12 @@ from typing import Any
 
 from otomekairo.memory.reflection.constants import (
     REFLECTION_AFFECT_STATE_CONFIDENCE_WEAKEN_FACTOR,
-    REFLECTION_AFFECT_STATE_INITIAL_LOOKBACK_HOURS,
     REFLECTION_AFFECT_STATE_MIN_EPISODES,
     REFLECTION_AFFECT_STATE_MIN_INTENSITY,
     REFLECTION_AFFECT_STATE_WEAKEN_AFTER_DAYS,
     REFLECTION_AFFECT_STATE_WEAKEN_FACTOR,
 )
-from otomekairo.memory.utils import clamp_score, days_since, local_datetime, optional_text
+from otomekairo.memory.utils import clamp_score, days_since, local_datetime, optional_text, parse_iso
 
 
 class MemoryReflectionAffectMixin:
@@ -35,15 +34,17 @@ class MemoryReflectionAffectMixin:
         existing_affect_states: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
         # 対象指向の感情だけを持続状態へ育てる。self の現在気分は mood_state が持つ。
-        existing_index = {
-            (
-                record.get("target_scope_type"),
-                record.get("target_scope_key"),
-                record.get("affect_label"),
-            ): record
-            for record in existing_affect_states
-            if isinstance(record, dict)
-        }
+        existing_index: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for record in existing_affect_states:
+            if not isinstance(record, dict):
+                continue
+            scope_type = optional_text(record.get("target_scope_type"))
+            scope_key = optional_text(record.get("target_scope_key"))
+            label = optional_text(record.get("affect_label"))
+            if scope_type is None or scope_key is None or label is None:
+                continue
+            existing_index[(scope_type, scope_key, label.lower())] = record
+
         grouped_affects: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
         for affect in episode_affects:
             target_scope_type = optional_text(affect.get("target_scope_type"))
@@ -55,18 +56,25 @@ class MemoryReflectionAffectMixin:
                 continue
             if clamp_score(affect.get("intensity")) * clamp_score(affect.get("confidence")) <= 0.0:
                 continue
-            grouped_affects[(target_scope_type, target_scope_key, affect_label)].append(affect)
+            grouped_affects[(target_scope_type, target_scope_key, affect_label.lower())].append(affect)
 
         updates: list[dict[str, Any]] = []
         updated_keys: set[tuple[str, str, str]] = set()
         for key, affects in sorted(grouped_affects.items()):
             target_scope_type, target_scope_key, affect_label = key
-            support_episode_ids = self._unique_affect_texts(affects, "episode_id")
             existing = existing_index.get(key)
-            if existing is None and len(support_episode_ids) < REFLECTION_AFFECT_STATE_MIN_EPISODES:
-                continue
+            if existing is None:
+                effective_affects = affects
+                support_episode_ids = self._unique_affect_texts(effective_affects, "episode_id")
+                if len(support_episode_ids) < REFLECTION_AFFECT_STATE_MIN_EPISODES:
+                    continue
+            else:
+                effective_affects = self._new_affects_for_existing_state(existing=existing, affects=affects)
+                if not effective_affects:
+                    continue
+                support_episode_ids = self._unique_affect_texts(effective_affects, "episode_id")
 
-            moment = self._reflective_affect_moment(affects)
+            moment = self._reflective_affect_moment(effective_affects)
             if moment["weight"] <= 0.0:
                 continue
 
@@ -78,6 +86,7 @@ class MemoryReflectionAffectMixin:
                 created_at = finished_at
             else:
                 affect_state_id = existing["affect_state_id"]
+                affect_label = optional_text(existing.get("affect_label")) or affect_label
                 intensity = clamp_score(clamp_score(existing.get("intensity")) * 0.65 + moment["intensity"] * 0.35)
                 confidence = clamp_score(max(clamp_score(existing.get("confidence")) * 0.9, moment["confidence"]))
                 update_kind = "updated"
@@ -86,7 +95,7 @@ class MemoryReflectionAffectMixin:
             observed_at = max(
                 [
                     value
-                    for value in (self._unique_affect_texts(affects, "observed_at") or [finished_at])
+                    for value in (self._unique_affect_texts(effective_affects, "observed_at") or [finished_at])
                     if isinstance(value, str) and value
                 ]
             )
@@ -108,7 +117,7 @@ class MemoryReflectionAffectMixin:
                 "observed_at": observed_at,
                 "created_at": created_at,
                 "updated_at": finished_at,
-                "supporting_episode_affect_ids": self._unique_affect_texts(affects, "episode_affect_id"),
+                "supporting_episode_affect_ids": self._unique_affect_texts(effective_affects, "episode_affect_id"),
                 "supporting_episode_ids": support_episode_ids,
                 "support_episode_count": len(support_episode_ids),
                 "update_kind": update_kind,
@@ -119,10 +128,15 @@ class MemoryReflectionAffectMixin:
         for existing in existing_affect_states:
             if not isinstance(existing, dict):
                 continue
+            existing_scope_type = optional_text(existing.get("target_scope_type"))
+            existing_scope_key = optional_text(existing.get("target_scope_key"))
+            existing_label = optional_text(existing.get("affect_label"))
+            if existing_scope_type is None or existing_scope_key is None or existing_label is None:
+                continue
             key = (
-                existing.get("target_scope_type"),
-                existing.get("target_scope_key"),
-                existing.get("affect_label"),
+                existing_scope_type,
+                existing_scope_key,
+                existing_label.lower(),
             )
             if key in updated_keys:
                 continue
@@ -154,14 +168,46 @@ class MemoryReflectionAffectMixin:
 
         return updates
 
-    def _initial_affect_state_since_iso(self, since_iso: str | None) -> str | None:
-        # 初回作成では、直前 reflection で単発消費された episode_affect を短く拾い直す。
-        if not isinstance(since_iso, str) or not since_iso:
-            return None
+    def _affect_state_lookback_since_iso(self, finished_at: str) -> str:
+        # 減衰窓（14日間）の episode_affect を参照し、複数日にまたがる対象感情の反復を拾う。
         return (
-            local_datetime(since_iso)
-            - timedelta(hours=REFLECTION_AFFECT_STATE_INITIAL_LOOKBACK_HOURS)
+            local_datetime(finished_at)
+            - timedelta(days=REFLECTION_AFFECT_STATE_WEAKEN_AFTER_DAYS)
         ).isoformat()
+
+    def _new_affects_for_existing_state(
+        self,
+        *,
+        existing: dict[str, Any],
+        affects: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        existing_observed_at = optional_text(existing.get("observed_at"))
+        existing_observed_dt = parse_iso(existing_observed_at) if existing_observed_at else None
+        existing_supporting_episodes = {
+            ep_id
+            for ep_id in (existing.get("supporting_episode_ids") or [])
+            if isinstance(ep_id, str) and ep_id
+        }
+        new_affects: list[dict[str, Any]] = []
+        for affect in affects:
+            ep_id = optional_text(affect.get("episode_id"))
+            if ep_id is not None and ep_id in existing_supporting_episodes:
+                continue
+            affect_observed_at = optional_text(affect.get("observed_at"))
+            if existing_observed_dt is None or affect_observed_at is None:
+                new_affects.append(affect)
+                continue
+            affect_dt = parse_iso(affect_observed_at)
+            if affect_dt > existing_observed_dt:
+                new_affects.append(affect)
+            elif (
+                affect_dt == existing_observed_dt
+                and existing_supporting_episodes
+                and ep_id is not None
+                and ep_id not in existing_supporting_episodes
+            ):
+                new_affects.append(affect)
+        return new_affects
 
     def _affect_state_update_trace(
         self,

@@ -112,11 +112,7 @@ class ReflectiveConsolidator(
             )
             episode_affects = self.store.list_episode_affects_for_reflection(
                 memory_set_id=memory_set_id,
-                since_iso=(
-                    self._initial_affect_state_since_iso(since_iso)
-                    if not affect_states
-                    else since_iso
-                ),
+                since_iso=self._affect_state_lookback_since_iso(finished_at),
                 limit=REFLECTION_AFFECT_STATE_EPISODE_LIMIT,
             )
             affect_state_updates = self._build_reflective_affect_state_updates(
@@ -146,8 +142,6 @@ class ReflectiveConsolidator(
             self_profile_actions, self_profile_reflection = self._build_reflective_self_profile_actions(
                 memory_set_id=memory_set_id,
                 finished_at=finished_at,
-                window_episodes=episodes,
-                memory_actions=memory_actions,
                 affect_state_updates=affect_state_updates,
                 mood_state=mood_state,
                 affect_states=affect_states,

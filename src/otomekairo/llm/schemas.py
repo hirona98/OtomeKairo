@@ -328,7 +328,14 @@ def _episode_affect_schema() -> dict[str, Any]:
     return closed_object({
         "target_scope_type": string_enum(SCOPE_TYPE_VALUES),
         "target_scope_key": {"type": "string"},
-        "affect_label": {"type": "string"},
+        "affect_label": {
+            "type": "string",
+            "description": (
+                "短い英語小文字スネークケースの感情ラベル"
+                "（例: joy, warmth, trust, calm, curiosity, empathy, gratitude, concern, anxiety, tension, sadness, discomfort, caution）。"
+                "同じ感情には毎回同じラベルを使う。"
+            ),
+        },
         "vad": closed_object({
             "v": {"type": "number", "minimum": -1, "maximum": 1},
             "a": {"type": "number", "minimum": -1, "maximum": 1},
@@ -386,7 +393,10 @@ def memory_interpretation_response_format() -> dict[str, Any]:
                                 "value": {"type": "string"},
                             })),
                             "qualifiers_hint": json_object_text(
-                                description="補助情報の JSON object を表す文字列。空の object は {}。"
+                                description=(
+                                    "補助情報の JSON object を表す文字列。空の object は {}。"
+                                    "support_kind=self_preference では polarity（positive / negative / neutral）を必ず含める。"
+                                )
                             ),
                             "summary_text": {"type": "string"},
                             "confidence_hint": string_enum({"low", "medium", "high"}),
@@ -670,7 +680,11 @@ def memory_reflection_self_profile_response_format() -> dict[str, Any]:
                                     {
                                         "kind": string_enum({"reference", "value"}),
                                         "value": {"type": "string"},
-                                    }
+                                    },
+                                    description=(
+                                        "preference の create / refine / supersede のみ {kind, value} または null。"
+                                        "tendency および reinforce / dormant では必ず null。"
+                                    ),
                                 )
                             ),
                             "polarity": nullable(

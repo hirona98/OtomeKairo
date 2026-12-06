@@ -1346,7 +1346,7 @@ def _validate_episode_affects(episode_affects: Any, *, label: str) -> None:
         affect_key = (
             episode_affect["target_scope_type"],
             episode_affect["target_scope_key"],
-            episode_affect["affect_label"].strip(),
+            episode_affect["affect_label"].strip().lower(),
         )
         if affect_key in seen_episode_affects:
             raise LLMError(f"{label} episode_affects に重複した target/label の組を含めてはいけません。")

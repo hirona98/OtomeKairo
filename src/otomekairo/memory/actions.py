@@ -1477,10 +1477,21 @@ class MemoryActionResolver:
 
     def _merged_qualifiers(self, existing: dict[str, Any], candidate: dict[str, Any]) -> dict[str, Any]:
         # 統合
-        return {
-            **existing.get("qualifiers", {}),
-            **candidate.get("qualifiers", {}),
+        existing_qualifiers = existing.get("qualifiers", {})
+        candidate_qualifiers = candidate.get("qualifiers", {})
+        merged = {
+            **existing_qualifiers,
+            **candidate_qualifiers,
         }
+        existing_episodes = existing_qualifiers.get("supporting_episode_ids")
+        candidate_episodes = candidate_qualifiers.get("supporting_episode_ids")
+        if isinstance(existing_episodes, list) or isinstance(candidate_episodes, list):
+            combined: list[str] = []
+            for value in [*(existing_episodes if isinstance(existing_episodes, list) else []), *(candidate_episodes if isinstance(candidate_episodes, list) else [])]:
+                if isinstance(value, str) and value and value not in combined:
+                    combined.append(value)
+            merged["supporting_episode_ids"] = combined
+        return merged
 
     def _semantic_comparison_matches(
         self,
