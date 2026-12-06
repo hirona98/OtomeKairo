@@ -703,7 +703,14 @@ class MemoryReflectionSummaryMixin:
         for unit in active_units:
             if unit.get("status") != "inferred":
                 continue
-            if unit.get("memory_type") == "summary":
+            if unit.get("memory_type") in {"summary", "tendency"}:
+                continue
+            qualifiers = unit.get("qualifiers") if isinstance(unit.get("qualifiers"), dict) else {}
+            if (
+                unit.get("scope_type") == "self"
+                and unit.get("memory_type") == "preference"
+                and qualifiers.get("source") == "reflective_self_profile"
+            ):
                 continue
 
             matches = self.store.find_memory_units_for_compare(

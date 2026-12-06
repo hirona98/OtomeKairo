@@ -532,10 +532,14 @@ class MemoryReflectionSelfProfileMixin:
             ]
 
         if operation == "reinforce":
+            existing_supporting_episodes = _unique_strings(existing_qualifiers.get("supporting_episode_ids", []))
             supporting_episodes = _unique_strings([
-                *existing_qualifiers.get("supporting_episode_ids", []),
+                *existing_supporting_episodes,
                 *episode_refs,
             ])
+            new_supporting_episodes = [
+                ep_id for ep_id in episode_refs if ep_id not in set(existing_supporting_episodes)
+            ]
             merged_cycles = merged_cycle_ids(existing.get("evidence_cycle_ids", []), cycle_ids)
             support_count = max(len(supporting_episodes), len(merged_cycles))
             confirm_threshold = (
@@ -543,10 +547,18 @@ class MemoryReflectionSelfProfileMixin:
                 if memory_type == "tendency"
                 else REFLECTION_SELF_PROFILE_PREFERENCE_CONFIRM_EPISODES
             )
+            requires_new_episode = (
+                memory_type == "tendency"
+                or existing_qualifiers.get("source") == "reflective_self_profile"
+            )
             next_status = existing["status"]
             next_confidence = min(1.0, max(clamp_score(existing.get("confidence")) + 0.1, 0.72))
             next_salience = min(1.0, max(clamp_score(existing.get("salience")) + 0.08, 0.66))
-            if existing["status"] == "inferred" and support_count >= confirm_threshold:
+            if (
+                existing["status"] == "inferred"
+                and support_count >= confirm_threshold
+                and (not requires_new_episode or bool(new_supporting_episodes))
+            ):
                 next_status = "confirmed"
                 next_confidence = max(next_confidence, 0.8)
                 next_salience = max(next_salience, 0.7)

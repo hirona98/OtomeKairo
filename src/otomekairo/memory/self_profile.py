@@ -40,6 +40,40 @@ def _format_life_time_label(timestamp: Any) -> str | None:
     return f"{dt.year}年{dt.month}月{dt.day}日 {dt.hour}時{dt.minute:02d}分"
 
 
+def _list_status_prioritized_self_units(
+    *,
+    store: FileStore,
+    memory_set_id: str,
+    current_time: str,
+    memory_type: str,
+    limit: int,
+) -> list[dict[str, Any]]:
+    if limit <= 0:
+        return []
+    confirmed = store.list_memory_units_for_recall(
+        memory_set_id=memory_set_id,
+        current_time=current_time,
+        scope_filters=[("self", "self")],
+        include_memory_types=[memory_type],
+        statuses=["confirmed"],
+        limit=limit,
+    )
+    confirmed.sort(key=_self_profile_sort_key, reverse=True)
+    remaining = limit - len(confirmed)
+    if remaining <= 0:
+        return confirmed[:limit]
+    inferred = store.list_memory_units_for_recall(
+        memory_set_id=memory_set_id,
+        current_time=current_time,
+        scope_filters=[("self", "self")],
+        include_memory_types=[memory_type],
+        statuses=["inferred"],
+        limit=remaining,
+    )
+    inferred.sort(key=_self_profile_sort_key, reverse=True)
+    return [*confirmed, *inferred]
+
+
 def list_active_self_profile_units(
     *,
     store: FileStore,
@@ -48,25 +82,21 @@ def list_active_self_profile_units(
     preference_limit: int = 32,
     tendency_limit: int = 16,
 ) -> dict[str, list[dict[str, Any]]]:
-    """選択中 memory_set の active な自己傾向（tendency）と自己の好み（preference）を正本から取得する。"""
-    tendencies = store.list_memory_units_for_recall(
+    """選択中 memory_set の active な自己傾向（tendency）と自己の好み（preference）を confirmed 優先で取得する。"""
+    tendencies = _list_status_prioritized_self_units(
+        store=store,
         memory_set_id=memory_set_id,
         current_time=current_time,
-        scope_filters=[("self", "self")],
-        include_memory_types=["tendency"],
-        statuses=list(ACTIVE_SELF_PROFILE_STATUSES),
+        memory_type="tendency",
         limit=tendency_limit,
     )
-    preferences = store.list_memory_units_for_recall(
+    preferences = _list_status_prioritized_self_units(
+        store=store,
         memory_set_id=memory_set_id,
         current_time=current_time,
-        scope_filters=[("self", "self")],
-        include_memory_types=["preference"],
-        statuses=list(ACTIVE_SELF_PROFILE_STATUSES),
+        memory_type="preference",
         limit=preference_limit,
     )
-    tendencies.sort(key=_self_profile_sort_key, reverse=True)
-    preferences.sort(key=_self_profile_sort_key, reverse=True)
     return {
         "tendencies": tendencies,
         "preferences": preferences,
@@ -102,8 +132,8 @@ def build_self_profile_context(
         store=store,
         memory_set_id=memory_set_id,
         current_time=current_time,
-        preference_limit=SELF_PROFILE_CONTEXT_PREFERENCE_LIMIT * 2,
-        tendency_limit=SELF_PROFILE_CONTEXT_TENDENCY_LIMIT * 2,
+        preference_limit=SELF_PROFILE_CONTEXT_PREFERENCE_LIMIT,
+        tendency_limit=SELF_PROFILE_CONTEXT_TENDENCY_LIMIT,
     )
     tendencies = [
         _project_context_item(unit)
@@ -149,8 +179,8 @@ def build_self_profile_inspection(
         store=store,
         memory_set_id=memory_set_id,
         current_time=current_time,
-        preference_limit=SELF_PROFILE_INSPECTION_PREFERENCE_LIMIT * 2,
-        tendency_limit=SELF_TENDENCY_MAX_ACTIVE * 2,
+        preference_limit=SELF_PROFILE_INSPECTION_PREFERENCE_LIMIT,
+        tendency_limit=SELF_TENDENCY_MAX_ACTIVE,
     )
     return {
         "tendencies": [

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 from unittest.mock import Mock
@@ -905,3 +906,337 @@ def test_self_profile_reflection_failure_is_isolated_and_audited(tmp_path: Path)
     assert sp["failure_stage"] == "generate_self_profile_updates"
     assert "provider error" in sp["failure_reason"]
 
+
+def test_self_profile_confirmed_preferences_are_not_crowded_out_by_high_salience_inferred(tmp_path: Path):
+    store, _ = _make_store_and_state(tmp_path)
+    for i in range(14):
+        _seed_self_unit(
+            store,
+            memory_set_id="memory_set:default",
+            memory_type="preference",
+            predicate=f"inferred_pref_{i}",
+            summary_text=f"仮の好み{i}。",
+            status="inferred",
+            confidence=0.72,
+            salience=round(0.99 - i * 0.01, 2),
+            qualifiers={"polarity": "positive"},
+            formed_at=f"2026-12-01T10:{i:02d}:00+09:00",
+        )
+    confirmed_low = _seed_self_unit(
+        store,
+        memory_set_id="memory_set:default",
+        memory_type="preference",
+        predicate="confirmed_pref_low",
+        summary_text="確定済みの好み（低重要度）。",
+        status="confirmed",
+        confidence=0.82,
+        salience=0.55,
+        qualifiers={"polarity": "positive"},
+        formed_at="2026-11-20T10:00:00+09:00",
+        last_confirmed_at="2026-11-25T10:00:00+09:00",
+    )
+    confirmed_mid = _seed_self_unit(
+        store,
+        memory_set_id="memory_set:default",
+        memory_type="preference",
+        predicate="confirmed_pref_mid",
+        summary_text="確定済みの好み（中重要度）。",
+        status="confirmed",
+        confidence=0.84,
+        salience=0.62,
+        qualifiers={"polarity": "positive"},
+        formed_at="2026-11-21T10:00:00+09:00",
+        last_confirmed_at="2026-11-26T10:00:00+09:00",
+    )
+    for i in range(6):
+        _seed_self_unit(
+            store,
+            memory_set_id="memory_set:default",
+            memory_type="tendency",
+            predicate=f"inferred_tendency_{i}",
+            summary_text=f"仮の性格傾向{i}。",
+            status="inferred",
+            confidence=0.7,
+            salience=round(0.95 - i * 0.01, 2),
+            formed_at=f"2026-12-01T11:{i:02d}:00+09:00",
+        )
+    confirmed_tendency = _seed_self_unit(
+        store,
+        memory_set_id="memory_set:default",
+        memory_type="tendency",
+        predicate="confirmed_tendency_low",
+        summary_text="確定済みの性格傾向。",
+        status="confirmed",
+        confidence=0.85,
+        salience=0.58,
+        formed_at="2026-11-20T11:00:00+09:00",
+        last_confirmed_at="2026-11-26T11:00:00+09:00",
+    )
+
+    ctx = build_self_profile_context(
+        store=store,
+        memory_set_id="memory_set:default",
+        current_time="2026-12-02T10:00:00+09:00",
+    )
+    assert ctx is not None
+    assert len(ctx["core_preferences"]) == 6
+    assert [item["summary_text"] for item in ctx["core_preferences"][:2]] == [
+        "確定済みの好み（中重要度）。",
+        "確定済みの好み（低重要度）。",
+    ]
+    assert [item["status"] for item in ctx["core_preferences"][:2]] == ["confirmed", "confirmed"]
+    assert all(item["status"] == "inferred" for item in ctx["core_preferences"][2:])
+    assert len(ctx["tendencies"]) == SELF_TENDENCY_MAX_ACTIVE
+    assert ctx["tendencies"][0]["summary_text"] == "確定済みの性格傾向。"
+    assert ctx["tendencies"][0]["status"] == "confirmed"
+
+    inspection = build_self_profile_inspection(
+        store=store,
+        memory_set_id="memory_set:default",
+        current_time="2026-12-02T10:00:00+09:00",
+    )
+    assert len(inspection["preferences"]) == 12
+    assert [item["memory_unit_id"] for item in inspection["preferences"][:2]] == [
+        confirmed_mid["memory_unit_id"],
+        confirmed_low["memory_unit_id"],
+    ]
+    assert len(inspection["tendencies"]) == SELF_TENDENCY_MAX_ACTIVE
+    assert inspection["tendencies"][0]["memory_unit_id"] == confirmed_tendency["memory_unit_id"]
+
+
+def test_self_profile_inferred_tendency_and_reflective_preference_require_new_reviewed_reinforce(tmp_path: Path):
+    store, state = _make_store_and_state(tmp_path)
+    base = datetime.now().astimezone()
+    t1 = (base - timedelta(days=3)).isoformat(timespec="seconds")
+    t2 = (base - timedelta(days=2)).isoformat(timespec="seconds")
+    t3 = (base - timedelta(days=1)).isoformat(timespec="seconds")
+    ep1, ev1 = _seed_episode_with_events(
+        store,
+        memory_set_id="memory_set:default",
+        created_at=t1,
+        user_text="静かな夜だね",
+        assistant_text="ゆっくり聞けるから好きだよ。",
+        summary_text="静かな夜に落ち着いたテンポで雑談した。",
+        salience=0.85,
+    )
+    ep2, ev2 = _seed_episode_with_events(
+        store,
+        memory_set_id="memory_set:default",
+        created_at=t2,
+        user_text="今日も相談していい？",
+        assistant_text="もちろん、最後まで聞くね。",
+        summary_text="相談ごとを急がず最後まで聞いた。",
+        salience=0.85,
+    )
+    ep3, ev3 = _seed_episode_with_events(
+        store,
+        memory_set_id="memory_set:default",
+        created_at=t3,
+        user_text="考えを整理したくて",
+        assistant_text="順番に聞かせて。",
+        summary_text="相手の話を遮らず整理を手伝った。",
+        salience=0.85,
+    )
+
+    llm = Mock(spec=LLMClient)
+    llm.generate_memory_reflection_summary.side_effect = lambda **kw: {
+        "summaries": [{"scope_ref": s["scope_ref"], "summary_text": None} for s in kw["source_pack"]["scopes"]]
+    }
+
+    def approve_all_review(**kw):
+        return {
+            "reviews": [
+                {
+                    "candidate_ref": cand["candidate_ref"],
+                    "reason_summary": "根拠と人格枠内整合を確認した。",
+                    "evidence_supported": True,
+                    "within_persona_bounds": True,
+                    "beyond_persona_restatement": True,
+                    "durable_and_distinct": True,
+                }
+                for cand in kw["source_pack"]["candidates"]
+            ]
+        }
+
+    llm.review_memory_reflection_self_profile.side_effect = approve_all_review
+    llm.generate_memory_reflection_self_profile.return_value = {
+        "updates": [
+            {
+                "memory_type": "tendency",
+                "operation": "create",
+                "target_memory_ref": None,
+                "predicate_hint": "patient_listening",
+                "object_hint": None,
+                "polarity": None,
+                "summary_text": "相談では急がず最後まで聞いてから返す傾向がある。",
+                "evidence_episode_refs": [ep1["episode_id"], ep2["episode_id"], ep3["episode_id"]],
+                "evidence_event_refs": [ev1[1]["event_id"], ev2[1]["event_id"], ev3[1]["event_id"]],
+                "persona_alignment_note": "相手を思いやる人格の枠内で聞き方の癖が育った。",
+                "reason_summary": "3件のエピソードで同じ聞き方が反復した。",
+            },
+            {
+                "memory_type": "preference",
+                "operation": "create",
+                "target_memory_ref": None,
+                "predicate_hint": "likes_quiet_night",
+                "object_hint": {"kind": "reference", "value": "topic:quiet_night"},
+                "polarity": "positive",
+                "summary_text": "静かな夜に落ち着いて話す時間を好む。",
+                "evidence_episode_refs": [ep1["episode_id"], ep2["episode_id"], ep3["episode_id"]],
+                "evidence_event_refs": [ev1[1]["event_id"], ev2[1]["event_id"], ev3[1]["event_id"]],
+                "persona_alignment_note": "親しみやすい人格の枠内で静かな夜の好みが育った。",
+                "reason_summary": "3件のエピソードで夜の会話への好意が反復した。",
+            },
+        ]
+    }
+
+    consolidator = MemoryConsolidator(store=store, llm=llm)
+    consolidator.vector_indexer.sync = Mock()
+
+    # Run 1: 3根拠で inferred の tendency / reflective preference を作成
+    run1 = consolidator.reflective.run(
+        state=state,
+        finished_at=t3,
+        episode=ep3,
+        memory_actions=[],
+    )
+    assert run1["self_profile_reflection"]["adopted_count"] == 2
+    profile1 = build_self_profile_inspection(
+        store=store, memory_set_id="memory_set:default", current_time=t3,
+    )
+    assert profile1["tendencies"][0]["status"] == "inferred"
+    assert profile1["preferences"][0]["status"] == "inferred"
+    tendency_id = profile1["tendencies"][0]["memory_unit_id"]
+    pref_id = profile1["preferences"][0]["memory_unit_id"]
+
+    # Run 2: 更新候補が空かつ独立照合なしでは共通確定処理で confirmed に昇格しない
+    t4 = (base + timedelta(days=1)).isoformat(timespec="seconds")
+    t5 = (base + timedelta(days=1, hours=1)).isoformat(timespec="seconds")
+    t6 = (base + timedelta(days=1, hours=2)).isoformat(timespec="seconds")
+    _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at=t4,
+        user_text="別の話題1", assistant_text="なるほどね。", summary_text="別件の会話1。", salience=0.85,
+    )
+    _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at=t5,
+        user_text="別の話題2", assistant_text="そうなんだ。", summary_text="別件の会話2。", salience=0.85,
+    )
+    ep6, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at=t6,
+        user_text="別の話題3", assistant_text="了解だよ。", summary_text="別件の会話3。", salience=0.85,
+    )
+    llm.review_memory_reflection_self_profile.reset_mock()
+    llm.generate_memory_reflection_self_profile.return_value = {"updates": []}
+    run2 = consolidator.reflective.run(
+        state=state,
+        finished_at=t6,
+        episode=ep6,
+        memory_actions=[],
+    )
+    assert run2["self_profile_reflection"]["result_status"] == "no_change"
+    llm.review_memory_reflection_self_profile.assert_not_called()
+    profile2 = build_self_profile_inspection(
+        store=store, memory_set_id="memory_set:default", current_time=t6,
+    )
+    assert profile2["tendencies"][0]["status"] == "inferred"
+    assert profile2["preferences"][0]["status"] == "inferred"
+
+    # Run 3: 作成時と同じ既存エピソードだけを参照した reinforce では confirmed に昇格しない
+    t7 = (base + timedelta(days=2)).isoformat(timespec="seconds")
+    ep7, ev7 = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at=t7,
+        user_text="今夜もゆっくり話そう", assistant_text="うん、最後まで聞くね。",
+        summary_text="夜に落ち着いて話を聞いた。", salience=0.9,
+    )
+    llm.generate_memory_reflection_self_profile.return_value = {
+        "updates": [
+            {
+                "memory_type": "tendency",
+                "operation": "reinforce",
+                "target_memory_ref": tendency_id,
+                "predicate_hint": None,
+                "object_hint": None,
+                "polarity": None,
+                "summary_text": None,
+                "evidence_episode_refs": [ep1["episode_id"]],
+                "evidence_event_refs": [ev1[1]["event_id"]],
+                "persona_alignment_note": None,
+                "reason_summary": "既存エピソードの再参照のみ。",
+            },
+            {
+                "memory_type": "preference",
+                "operation": "reinforce",
+                "target_memory_ref": pref_id,
+                "predicate_hint": None,
+                "object_hint": None,
+                "polarity": None,
+                "summary_text": None,
+                "evidence_episode_refs": [ep2["episode_id"]],
+                "evidence_event_refs": [ev2[1]["event_id"]],
+                "persona_alignment_note": None,
+                "reason_summary": "既存エピソードの再参照のみ。",
+            },
+        ]
+    }
+    run3 = consolidator.reflective.run(
+        state=state,
+        finished_at=t7,
+        episode=ep7,
+        memory_actions=[],
+    )
+    assert run3["self_profile_reflection"]["adopted_count"] == 2
+    profile3 = build_self_profile_inspection(
+        store=store, memory_set_id="memory_set:default", current_time=t7,
+    )
+    assert profile3["tendencies"][0]["status"] == "inferred"
+    assert profile3["preferences"][0]["status"] == "inferred"
+
+    # Run 4: 新しいエピソード（ep7）を添えて独立照合を通過した reinforce で confirmed へ昇格する
+    t8 = (base + timedelta(days=3)).isoformat(timespec="seconds")
+    ep8, ev8 = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at=t8,
+        user_text="また夜に話せてよかった", assistant_text="こちらこそ、落ち着いた時間で好きだよ。",
+        summary_text="静かな夜に再び最後まで話を聞いた。", salience=0.9,
+    )
+    llm.generate_memory_reflection_self_profile.return_value = {
+        "updates": [
+            {
+                "memory_type": "tendency",
+                "operation": "reinforce",
+                "target_memory_ref": tendency_id,
+                "predicate_hint": None,
+                "object_hint": None,
+                "polarity": None,
+                "summary_text": None,
+                "evidence_episode_refs": [ep7["episode_id"], ep8["episode_id"]],
+                "evidence_event_refs": [ev7[1]["event_id"], ev8[1]["event_id"]],
+                "persona_alignment_note": None,
+                "reason_summary": "新しい夜の相談エピソードで傾向が再確認された。",
+            },
+            {
+                "memory_type": "preference",
+                "operation": "reinforce",
+                "target_memory_ref": pref_id,
+                "predicate_hint": None,
+                "object_hint": None,
+                "polarity": None,
+                "summary_text": None,
+                "evidence_episode_refs": [ep8["episode_id"]],
+                "evidence_event_refs": [ev8[1]["event_id"]],
+                "persona_alignment_note": None,
+                "reason_summary": "新しい夜の会話エピソードで好みが再確認された。",
+            },
+        ]
+    }
+    run4 = consolidator.reflective.run(
+        state=state,
+        finished_at=t8,
+        episode=ep8,
+        memory_actions=[],
+    )
+    assert run4["self_profile_reflection"]["adopted_count"] == 2
+    profile4 = build_self_profile_inspection(
+        store=store, memory_set_id="memory_set:default", current_time=t8,
+    )
+    assert profile4["tendencies"][0]["status"] == "confirmed"
+    assert profile4["preferences"][0]["status"] == "confirmed"
