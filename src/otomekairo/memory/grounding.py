@@ -6,17 +6,25 @@ from typing import Any
 
 SUPPORT_KINDS = {
     "person_statement", "person_confirmation", "person_correction",
-    "verified_result", "independent_events", "self_commitment", "inference", "unsupported",
+    "verified_result", "independent_events", "self_commitment", "self_preference", "inference", "unsupported",
 }
-CONFIRMED_SUPPORT_KINDS = SUPPORT_KINDS - {"inference", "unsupported"}
+CONFIRMED_SUPPORT_KINDS = SUPPORT_KINDS - {"self_preference", "inference", "unsupported"}
 RETENTION_KINDS = {"long_term", "episode_only"}
 PERSON_SUPPORT_KINDS = {"person_statement", "person_confirmation", "person_correction"}
 SOURCE_BY_SUPPORT = {
     "person_statement": "explicit_statement", "person_confirmation": "explicit_confirmation",
     "person_correction": "explicit_correction", "verified_result": "verified_result",
     "independent_events": "independent_events", "self_commitment": "self_commitment",
-    "inference": "inference", "unsupported": "inference",
+    "self_preference": "self_preference", "inference": "inference", "unsupported": "inference",
 }
+
+
+def _is_external_primary_source(source: dict[str, Any]) -> bool:
+    return (
+        source.get("role") in {"person", "observation", "capability"}
+        or source.get("kind") in {"capability_result", "autonomous_run_terminal"}
+        or "observation_result" in source.get("usage_roles", [])
+    )
 
 
 def memory_evidence_sources(
@@ -86,12 +94,15 @@ def memory_evidence_sources(
         source["cycle_id"] for source in by_ref.values()
         if source.get("cycle_id") and source.get("kind") not in {"decision", "event_evidence_precise_check"}
     }
+    has_external_primary = any(_is_external_primary_source(source) for source in by_ref.values())
     for source in by_ref.values():
         allowed = {"inference", "unsupported"}
         if source.get("role") == "person":
             allowed.update(PERSON_SUPPORT_KINDS)
         if source.get("kind") == "speech" or "autonomous_run" in source["usage_roles"]:
             allowed.add("self_commitment")
+        if source.get("kind") == "speech" and has_external_primary:
+            allowed.add("self_preference")
         if source.get("kind") in {"observation", "execution", "capability_result", "autonomous_run_terminal"} or "observation_result" in source["usage_roles"]:
             allowed.add("verified_result")
         if len(available_cycles) >= 2 and source.get("cycle_id") and source.get("kind") not in {"decision", "event_evidence_precise_check"}:
@@ -142,6 +153,15 @@ def validate_memory_grounding(candidate: dict[str, Any], sources: list[dict[str,
         raise ValueError("unsupported の候補は episode_only に置きます。")
     if "source" in candidate["qualifiers_hint"]:
         raise ValueError("根拠分類は grounding.support_kind に置きます。qualifiers_hint.source は使いません。")
+    if kind == "self_preference":
+        if (
+            candidate["scope"] != "self"
+            or str(candidate["subject_hint"]).strip() != "self"
+            or candidate["memory_type"] != "preference"
+        ):
+            raise ValueError(
+                "self_preference は scope=self, subject_hint=self, memory_type=preference の自己の好み候補に限定されます。"
+            )
     if sources is None:
         return
     by_ref = {source["ref"]: source for source in sources}
@@ -153,9 +173,7 @@ def validate_memory_grounding(candidate: dict[str, Any], sources: list[dict[str,
     selected = [by_ref[ref] for ref in refs]
     if (kind not in {"self_commitment", "independent_events"}
             and grounding["retention"] == "long_term" and not any(
-                source.get("role") in {"person", "observation", "capability"}
-                or source.get("kind") in {"capability_result", "autonomous_run_terminal"}
-                or "observation_result" in source.get("usage_roles", [])
+                _is_external_primary_source(source)
                 for source in selected
             )):
         selected_roles = [(source["ref"], source.get("kind"), source.get("role")) for source in selected]
@@ -167,6 +185,13 @@ def validate_memory_grounding(candidate: dict[str, Any], sources: list[dict[str,
     if not any(kind in source["support_kinds"] for source in selected):
         allowed = {source["ref"]: source["support_kinds"] for source in selected}
         raise ValueError(f"grounding.support_kind は参照資料の support_kinds から選びます。allowed_support_kinds={allowed!r}")
+    if kind == "self_preference":
+        has_speech = any(source.get("kind") == "speech" for source in selected)
+        has_external = any(_is_external_primary_source(source) for source in selected)
+        if not has_speech or not has_external:
+            raise ValueError(
+                "self_preference は当回の自己の speech と、きっかけとなった外界の一次資料（本人発話・観測・実行結果など）の双方を参照する必要があります。"
+            )
     if kind in PERSON_SUPPORT_KINDS:
         person_sources = [source for source in selected if source.get("role") == "person"]
         if not person_sources:

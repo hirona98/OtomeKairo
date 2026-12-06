@@ -11,6 +11,7 @@ from otomekairo.llm.client import LLMError
 from otomekairo.llm.contexts import AutonomousStepContext, CurrentInput
 from otomekairo.llm.contracts import build_decision_target_stances_for_kind
 from otomekairo.interaction import InteractionContext, normalize_interaction_context
+from otomekairo.memory.self_profile import build_self_profile_context
 from otomekairo.service.capability import (
     CapabilityDispatchError,
     PreSendCheckFailureError,
@@ -1428,6 +1429,11 @@ class ServiceAutonomousRunMixin:
                 ongoing_action_summary=self._summarize_ongoing_action(self._current_ongoing_action(state=state, current_time=current_time)),
                 capability_result_context=last_result_context,
                 current_visual_observations=[],
+            ),
+            self_profile_context=build_self_profile_context(
+                store=self.store,
+                memory_set_id=state["selected_memory_set_id"],
+                current_time=current_time,
             ),
             drive_state_summary=self._summarize_drive_states(
                 self._list_current_drive_states(state=state, current_time=current_time, include_interests=True)

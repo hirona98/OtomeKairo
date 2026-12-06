@@ -26,6 +26,7 @@ from otomekairo.llm.contracts import (
     SCOPE_TYPE_VALUES,
     STATE_GROUNDING_EVIDENCE_KINDS,
     TIME_REFERENCE_VALUES,
+    TURN_CANDIDATE_MEMORY_TYPE_VALUES,
     VISUAL_OBSERVATION_CHANGE_BASIS_VALUES,
     VISUAL_OBSERVATION_CHANGE_STATE_VALUES,
     WORLD_STATE_HINT_VALUES,
@@ -367,7 +368,7 @@ def memory_interpretation_response_format() -> dict[str, Any]:
                                 "retention_reason": {"type": "string"},
                                 "retention": string_enum(RETENTION_KINDS),
                             }),
-                            "memory_type": string_enum(MEMORY_TYPE_VALUES),
+                            "memory_type": string_enum(TURN_CANDIDATE_MEMORY_TYPE_VALUES),
                             "scope": string_enum(SCOPE_TYPE_VALUES),
                             "subject_hint": {
                                 "type": "string",
@@ -621,6 +622,8 @@ def all_response_formats() -> dict[str, dict[str, Any]]:
         "autonomous_activity_alignment_review": autonomous_activity_alignment_review_response_format(),
         "memory_interpretation": memory_interpretation_response_format(),
         "memory_reflection_summary": memory_reflection_summary_response_format(),
+        "memory_reflection_self_profile": memory_reflection_self_profile_response_format(),
+        "memory_reflection_self_profile_review": memory_reflection_self_profile_review_response_format(),
         "recall_pack_selection": recall_pack_selection_response_format(),
         "pending_intent_selection": pending_intent_selection_response_format(),
         "initiative_entry_check": initiative_entry_check_response_format(),
@@ -630,6 +633,96 @@ def all_response_formats() -> dict[str, dict[str, Any]]:
         "visual_daily_support": visual_daily_support_response_format(),
     }
     return formats
+
+
+def memory_reflection_self_profile_response_format() -> dict[str, Any]:
+    from otomekairo.llm.self_profile_reflection import (
+        SELF_PROFILE_MEMORY_TYPES,
+        SELF_PROFILE_OPERATIONS,
+    )
+    from otomekairo.memory.reflection.constants import REFLECTION_SELF_PROFILE_MAX_UPDATES
+
+    return structured_response_format(
+        "memory_reflection_self_profile",
+        closed_object(
+            {
+                "updates": {
+                    "type": "array",
+                    "maxItems": REFLECTION_SELF_PROFILE_MAX_UPDATES,
+                    "items": closed_object(
+                        {
+                            "memory_type": string_enum(SELF_PROFILE_MEMORY_TYPES),
+                            "operation": string_enum(SELF_PROFILE_OPERATIONS),
+                            "target_memory_ref": nullable(
+                                {
+                                    "type": "string",
+                                    "description": "reinforce / refine / supersede / dormant の対象 memory_unit_id。create では null。",
+                                }
+                            ),
+                            "predicate_hint": nullable(
+                                {
+                                    "type": "string",
+                                    "description": "create / refine / supersede の短い意味軸。reinforce / dormant では null。",
+                                }
+                            ),
+                            "object_hint": nullable(
+                                closed_object(
+                                    {
+                                        "kind": string_enum({"reference", "value"}),
+                                        "value": {"type": "string"},
+                                    }
+                                )
+                            ),
+                            "polarity": nullable(
+                                {
+                                    "type": "string",
+                                    "description": "preference の create / refine / supersede では positive / negative / neutral のいずれか。それ以外は null。",
+                                }
+                            ),
+                            "summary_text": nullable(
+                                {
+                                    "type": "string",
+                                    "description": "create / refine / supersede の短い自然文（140文字以内・改行なし）。reinforce / dormant では null。",
+                                }
+                            ),
+                            "evidence_episode_refs": string_array(),
+                            "evidence_event_refs": string_array(),
+                            "persona_alignment_note": nullable(
+                                {
+                                    "type": "string",
+                                    "description": "persona_context の枠内整合と経験から育った具体性。create / refine / supersede で必須。",
+                                }
+                            ),
+                            "reason_summary": {"type": "string"},
+                        }
+                    ),
+                }
+            }
+        ),
+    )
+
+
+def memory_reflection_self_profile_review_response_format() -> dict[str, Any]:
+    return structured_response_format(
+        "memory_reflection_self_profile_review",
+        closed_object(
+            {
+                "reviews": {
+                    "type": "array",
+                    "items": closed_object(
+                        {
+                            "candidate_ref": {"type": "string"},
+                            "reason_summary": {"type": "string"},
+                            "evidence_supported": {"type": "boolean"},
+                            "within_persona_bounds": {"type": "boolean"},
+                            "beyond_persona_restatement": {"type": "boolean"},
+                            "durable_and_distinct": {"type": "boolean"},
+                        }
+                    ),
+                }
+            }
+        ),
+    )
 
 
 def visual_daily_grouping_response_format() -> dict[str, Any]:

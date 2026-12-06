@@ -6,6 +6,7 @@ from typing import Any
 from otomekairo.capabilities import capability_manifests
 from otomekairo.defaults import is_local_audio_supported
 from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, drive_persona_key, list_current_drive_states
+from otomekairo.memory.self_profile import build_self_profile_inspection
 from otomekairo.memory.utils import localize_timestamp_fields
 from otomekairo.service.input.source_owner import visual_source_owner
 
@@ -268,6 +269,11 @@ class ServiceConfigInspectionMixin:
             ),
             "affect_states": self._list_current_affect_states(
                 memory_set_id=state["selected_memory_set_id"],
+            ),
+            "self_profile": build_self_profile_inspection(
+                store=self.store,
+                memory_set_id=state["selected_memory_set_id"],
+                current_time=current_time,
             ),
             "entity_registry": [
                 self._compact_entity_registry_record(record)

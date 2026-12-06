@@ -106,7 +106,7 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
                 scope_filters=scope_context["self_filters"],
                 limit=SECTION_LIMITS["self_model"] * 3,
                 current_time=current_time,
-                exclude_memory_types=["commitment"],
+                exclude_memory_types=["commitment", "tendency"],
             ),
             limit=SECTION_LIMITS["self_model"],
         )

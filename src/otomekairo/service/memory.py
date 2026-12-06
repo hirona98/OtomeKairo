@@ -89,6 +89,7 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
+                "self_profile_reflection": self._self_profile_reflection_trace("queued"),
                 "affect_state_update": self._affect_state_update_trace("queued"),
                 "memory_link_update": self._memory_link_update_trace("queued"),
                 "failure_reason": None,
@@ -212,6 +213,7 @@ class ServiceMemoryMixin:
                         "dirty_reasons": [],
                         "llm_call_count": 0,
                     },
+                    "self_profile_reflection": self._self_profile_reflection_trace("not_started"),
                     "affect_state_update": self._affect_state_update_trace("not_started"),
                     "memory_link_update": self._memory_link_update_trace("not_started"),
                     "failure_reason": None,
@@ -279,6 +281,11 @@ class ServiceMemoryMixin:
             memory_trace=memory_trace,
         )
         self._append_reflective_summary_generation_failure_events(
+            cycle_id=cycle_id,
+            memory_set_id=cycle_trace["cycle_summary"]["selected_memory_set_id"],
+            memory_trace=memory_trace,
+        )
+        self._append_reflective_self_profile_failure_events(
             cycle_id=cycle_id,
             memory_set_id=cycle_trace["cycle_summary"]["selected_memory_set_id"],
             memory_trace=memory_trace,
@@ -404,6 +411,7 @@ class ServiceMemoryMixin:
                         "dirty_reasons": [],
                         "llm_call_count": 0,
                     },
+                    "self_profile_reflection": self._self_profile_reflection_trace("not_started"),
                     "affect_state_update": self._affect_state_update_trace("not_started"),
                     "memory_link_update": self._memory_link_update_trace("not_started"),
                     "failure_reason": None,
@@ -523,6 +531,16 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
+                "self_profile_reflection": {
+                    "result_status": "not_started",
+                    "llm_call_count": 0,
+                    "proposed_count": 0,
+                    "adopted_count": 0,
+                    "rejected_items": [],
+                    "applied_operations": [],
+                    "failure_stage": None,
+                    "failure_reason": None,
+                },
                 "affect_state_update": self._affect_state_update_trace("not_started"),
                 "memory_link_update": self._memory_link_update_trace("not_started"),
                 "failure_reason": None,
@@ -567,6 +585,7 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
+                "self_profile_reflection": self._self_profile_reflection_trace("skipped"),
                 "affect_state_update": self._affect_state_update_trace("skipped"),
                 "memory_link_update": self._memory_link_update_trace("skipped"),
                 "failure_reason": None,
@@ -702,6 +721,32 @@ class ServiceMemoryMixin:
             ]
         )
 
+    def _append_reflective_self_profile_failure_events(
+        self,
+        *,
+        cycle_id: str,
+        memory_set_id: str,
+        memory_trace: dict[str, Any],
+    ) -> None:
+        reflective_trace = memory_trace.get("reflective_consolidation", {})
+        self_profile = reflective_trace.get("self_profile_reflection", {})
+        if not isinstance(self_profile, dict) or self_profile.get("result_status") != "failed":
+            return
+        self.store.append_events(
+            events=[
+                self._build_memory_audit_event(
+                    cycle_id=cycle_id,
+                    memory_set_id=memory_set_id,
+                    kind="reflective_self_profile_failure",
+                    created_at=self._now_iso(),
+                    payload={
+                        "failure_stage": self_profile.get("failure_stage"),
+                        "failure_reason": self_profile.get("failure_reason"),
+                    },
+                )
+            ]
+        )
+
     def _pending_memory_trace(self) -> dict[str, Any]:
         return {
             "turn_consolidation_status": "pending",
@@ -738,10 +783,32 @@ class ServiceMemoryMixin:
                     "dirty_reasons": [],
                     "llm_call_count": 0,
                 },
+                "self_profile_reflection": {
+                    "result_status": "not_started",
+                    "llm_call_count": 0,
+                    "proposed_count": 0,
+                    "adopted_count": 0,
+                    "rejected_items": [],
+                    "applied_operations": [],
+                    "failure_stage": None,
+                    "failure_reason": None,
+                },
                 "affect_state_update": self._affect_state_update_trace("not_started"),
                 "memory_link_update": self._memory_link_update_trace("not_started"),
                 "failure_reason": None,
             },
+        }
+
+    def _self_profile_reflection_trace(self, result_status: str) -> dict[str, Any]:
+        return {
+            "result_status": result_status,
+            "llm_call_count": 0,
+            "proposed_count": 0,
+            "adopted_count": 0,
+            "rejected_items": [],
+            "applied_operations": [],
+            "failure_stage": None,
+            "failure_reason": None,
         }
 
     def _affect_state_update_trace(self, result_status: str) -> dict[str, Any]:

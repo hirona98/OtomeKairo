@@ -148,11 +148,13 @@ INITIATIVE_ENTRY_ENTER_BASIS_VALUES = {
 MEMORY_TYPE_VALUES = {
     "fact",
     "preference",
+    "tendency",
     "relation",
     "commitment",
     "interpretation",
     "summary",
 }
+TURN_CANDIDATE_MEMORY_TYPE_VALUES = MEMORY_TYPE_VALUES - {"tendency"}
 COMMITMENT_ACTOR_VALUES = {
     "self",
     "mutual",
@@ -1187,8 +1189,11 @@ def validate_memory_interpretation_contract(
             "confidence_hint",
         }
         _validate_exact_keys(candidate, required_candidate_keys, "MemoryInterpretation candidate_memory_unit")
-        if candidate["memory_type"] not in MEMORY_TYPE_VALUES:
-            raise LLMError("MemoryInterpretation candidate_memory_unit.memory_type が不正です。")
+        if candidate["memory_type"] not in TURN_CANDIDATE_MEMORY_TYPE_VALUES:
+            raise LLMError(
+                "MemoryInterpretation candidate_memory_unit.memory_type が不正です。"
+                "（tendency は内省専用のため同期解釈では生成できません。）"
+            )
         if candidate["scope"] not in SCOPE_TYPE_VALUES:
             raise LLMError(
                 "MemoryInterpretation candidate_memory_unit.scope が不正です。"

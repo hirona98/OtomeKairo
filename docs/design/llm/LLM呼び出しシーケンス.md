@@ -426,6 +426,14 @@ sequenceDiagram
         D-->>C: 内省の根拠
         C->>D: 対象指向の感情状態を保存（affect_state）
         D-->>C: 保存完了
+        opt 自己の好み・傾向の内省条件を満たす
+            C->>L: 自己の好み・性格傾向の更新候補を生成<br>（memory_reflection_self_profile）
+            L-->>C: 更新候補または空配列
+            opt 検証通過した更新候補がある
+                C->>L: 更新候補の根拠・人格枠内整合・継続性を独立照合<br>（memory_reflection_self_profile_review）
+                L-->>C: 採否判定
+            end
+        end
         loop 要約を生成する対象範囲のバッチごと（最大6 scope）
             C->>L: 内省による集約要約を生成<br>（memory_reflection_summary）
             L-->>C: バッチ内の各 scope の集約要約または null
@@ -464,7 +472,7 @@ sequenceDiagram
 scope ごとの生成失敗と、ジョブ全体の失敗の扱いは各契約を正とする。
 
 実装: [記憶後処理](../../../src/otomekairo/service/memory.py)、[ジョブ実行](../../../src/otomekairo/memory/consolidator.py)、[ベクトル索引](../../../src/otomekairo/memory/vector.py)、[内省統合](../../../src/otomekairo/memory/reflection/consolidator.py)。
-契約: [記憶更新と再整理](../memory/記憶更新と再整理.md)、[内省要約の LLM 生成](../memory/内省要約のLLM生成.md)、[感情モデル](../runtime/感情モデル.md)。
+契約: [記憶更新と再整理](../memory/記憶更新と再整理.md)、[内省要約の LLM 生成](../memory/内省要約のLLM生成.md)、[自己の好みと傾向の内省育成](../memory/自己の好みと傾向の内省育成.md)、[感情モデル](../runtime/感情モデル.md)。
 
 ## 図 6: 視覚記憶 — 日次整理と長期記憶への昇格
 

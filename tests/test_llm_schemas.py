@@ -9,6 +9,7 @@ from otomekairo.llm.contracts import (
     MEMORY_TYPE_VALUES,
     RECALL_PACK_SECTION_NAMES,
     SCOPE_TYPE_VALUES,
+    TURN_CANDIDATE_MEMORY_TYPE_VALUES,
 )
 from otomekairo.llm.schemas import (
     SCHEMA_DIALECT_KEYS,
@@ -59,7 +60,9 @@ class LLMSchemaTests(unittest.TestCase):
         unit = schema["properties"]["candidate_memory_units"]["items"]
         subject_hint = unit["properties"]["subject_hint"]
         self.assertEqual(subject_hint["type"], "string")
-        self.assertEqual(set(unit["properties"]["memory_type"]["enum"]), MEMORY_TYPE_VALUES)
+        self.assertEqual(set(unit["properties"]["memory_type"]["enum"]), TURN_CANDIDATE_MEMORY_TYPE_VALUES)
+        self.assertNotIn("tendency", unit["properties"]["memory_type"]["enum"])
+        self.assertIn("tendency", MEMORY_TYPE_VALUES)
         self.assertEqual(set(unit["properties"]["scope"]["enum"]), SCOPE_TYPE_VALUES)
         qualifiers_hint = unit["properties"]["qualifiers_hint"]
         self.assertEqual(qualifiers_hint["type"], "string")

@@ -55,6 +55,8 @@ from otomekairo.llm.schemas import (
     initiative_entry_check_response_format,
     input_interpretation_response_format,
     memory_interpretation_response_format,
+    memory_reflection_self_profile_response_format,
+    memory_reflection_self_profile_review_response_format,
     memory_reflection_summary_response_format,
     memory_reflection_summary_review_response_format,
     materialize_provider_open_maps,
@@ -95,6 +97,14 @@ from otomekairo.llm.prompts import (
     build_recall_pack_selection_repair_prompt,
     build_world_state_messages,
     build_world_state_repair_prompt,
+)
+from otomekairo.llm.self_profile_reflection import (
+    build_self_profile_reflection_messages,
+    build_self_profile_reflection_repair_prompt,
+    build_self_profile_reflection_review_messages,
+    build_self_profile_reflection_review_repair_prompt,
+    validate_self_profile_reflection_contract,
+    validate_self_profile_reflection_review_contract,
 )
 from otomekairo.world_state.models import WorldStateSourcePack
 from otomekairo.llm.transport import complete_text, generate_embeddings as transport_generate_embeddings
@@ -1225,6 +1235,53 @@ class LLMClient:
             failure_message="内省要約の帰属・根拠照合に失敗しました。",
             response_format=memory_reflection_summary_review_response_format(),
             operation="memory_reflection_summary_review",
+        )
+
+    def generate_memory_reflection_self_profile(
+        self, *, model_config: dict, persona_context: PersonaContext, source_pack: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self._is_mock_model_config(model_config):
+            return self.mock_client.generate_memory_reflection_self_profile(
+                model_config, self._source_pack_with_persona_context(source_pack, persona_context),
+            )
+        return self._generate_structured_payload(
+            model_config=model_config,
+            messages=build_self_profile_reflection_messages(
+                persona_context=persona_context, source_pack=source_pack,
+            ),
+            validator=lambda payload: validate_self_profile_reflection_contract(payload, source_pack=source_pack),
+            repair_prompt_builder=build_self_profile_reflection_repair_prompt,
+            failure_message="自己の好み・性格傾向の内省生成に失敗しました。",
+            response_format=memory_reflection_self_profile_response_format(),
+            wrap_validation_error=True,
+            operation="memory_reflection_self_profile",
+        )
+
+    def review_memory_reflection_self_profile(
+        self, *, model_config: dict, persona_context: PersonaContext, source_pack: dict[str, Any],
+    ) -> dict[str, Any]:
+        candidate_refs = [
+            str(item["candidate_ref"])
+            for item in source_pack.get("candidates", [])
+            if isinstance(item, dict) and isinstance(item.get("candidate_ref"), str)
+        ]
+        if self._is_mock_model_config(model_config):
+            return self.mock_client.review_memory_reflection_self_profile(
+                model_config, self._source_pack_with_persona_context(source_pack, persona_context),
+            )
+        return self._generate_structured_payload(
+            model_config=model_config,
+            messages=build_self_profile_reflection_review_messages(
+                persona_context=persona_context, source_pack=source_pack,
+            ),
+            validator=lambda payload: validate_self_profile_reflection_review_contract(
+                payload, candidate_refs=candidate_refs,
+            ),
+            repair_prompt_builder=build_self_profile_reflection_review_repair_prompt,
+            failure_message="自己の好み・性格傾向の独立照合に失敗しました。",
+            response_format=memory_reflection_self_profile_review_response_format(),
+            wrap_validation_error=True,
+            operation="memory_reflection_self_profile_review",
         )
 
     def generate_recall_pack_selection(

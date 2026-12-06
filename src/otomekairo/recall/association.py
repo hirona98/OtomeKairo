@@ -72,7 +72,7 @@ class RecallAssociationMixin:
                     source_kind="memory_unit",
                     query_kind=spec["kind"],
                 ),
-                exclude_source_types=["commitment"],
+                exclude_source_types=["commitment", "tendency"],
                 statuses=list(ACTIVE_MEMORY_STATUSES),
             )
 

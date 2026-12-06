@@ -621,6 +621,7 @@ class ServiceInputTraceBuildMixin:
         pending_intent_summary: dict[str, Any] | None,
         recent_interaction_summary: list[dict[str, Any]] | None = None,
         configured_activity_topics: list[dict[str, str]] | None = None,
+        self_profile_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         trace = {
             "reason_summary": decision["reason_summary"],
@@ -641,6 +642,7 @@ class ServiceInputTraceBuildMixin:
                 "capability_result_context": capability_result_context,
                 "current_visual_observations": current_visual_observations,
                 "self_state_context": self_state_context,
+                "self_profile_context": self_profile_context,
                 "relationship_context": relationship_context,
                 "prediction_error_context": prediction_error_context,
                 "default_mode_context": default_mode_context,
@@ -674,6 +676,8 @@ class ServiceInputTraceBuildMixin:
             trace["capability_result_context"] = capability_result_context
         if isinstance(self_state_context, dict):
             trace["self_state_context"] = self_state_context
+        if isinstance(self_profile_context, dict):
+            trace["self_profile_context"] = self_profile_context
         if isinstance(relationship_context, dict):
             trace["relationship_context"] = relationship_context
         if isinstance(prediction_error_context, dict):

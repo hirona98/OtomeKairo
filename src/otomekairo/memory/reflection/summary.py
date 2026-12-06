@@ -21,6 +21,8 @@ from otomekairo.memory.reflection.constants import (
     REFLECTION_CONFIRMED_TOPIC_DORMANT_AFTER_DAYS,
     REFLECTION_HIGH_SALIENCE_COUNT,
     REFLECTION_HIGH_SALIENCE_THRESHOLD,
+    REFLECTION_INFERRED_SELF_PREFERENCE_DORMANT_AFTER_DAYS,
+    REFLECTION_INFERRED_SELF_TENDENCY_DORMANT_AFTER_DAYS,
     REFLECTION_MIN_SUMMARY_EPISODES,
     REFLECTION_MIN_SUMMARY_EVIDENCE,
     REFLECTION_SCOPE_AFFECT_LIMIT,
@@ -191,7 +193,7 @@ class MemoryReflectionSummaryMixin:
             if unit.get("memory_type") == "summary":
                 summary_groups[(scope_type, scope_key)].append(unit)
                 continue
-            if unit.get("memory_type") == "commitment":
+            if unit.get("memory_type") in {"commitment", "tendency"}:
                 continue
             memory_groups[(scope_type, scope_key)].append(unit)
 
@@ -798,7 +800,7 @@ class MemoryReflectionSummaryMixin:
                 continue
             if not isinstance(scope_key, str) or not scope_key:
                 continue
-            if unit.get("memory_type") in {"summary", "commitment"}:
+            if unit.get("memory_type") in {"summary", "commitment", "tendency"}:
                 continue
             memory_groups[(scope_type, scope_key)].append(unit)
 
@@ -837,7 +839,7 @@ class MemoryReflectionSummaryMixin:
                 support_kinds.append("mood_state")
 
         affect_context: list[dict[str, Any]] = []
-        if scope_type in {"relationship", "entity"}:
+        if scope_type in {"relationship", "entity", "topic"}:
             affect_context = self._reflective_affect_context(
                 scope_type=scope_type,
                 scope_key=scope_key,
@@ -885,19 +887,31 @@ class MemoryReflectionSummaryMixin:
         for unit in ordered_units:
             if unit["memory_unit_id"] in excluded_memory_unit_ids:
                 continue
-            if unit.get("scope_type") != "topic":
-                continue
             if unit.get("memory_type") == "commitment":
                 continue
-            if (unit.get("scope_type"), unit.get("scope_key")) in recent_topic_scopes:
+            scope_type = unit.get("scope_type")
+            memory_type = unit.get("memory_type")
+            if scope_type == "topic":
+                if (scope_type, unit.get("scope_key")) in recent_topic_scopes:
+                    continue
+                dormant_after_days = (
+                    REFLECTION_CONFIRMED_TOPIC_DORMANT_AFTER_DAYS
+                    if unit.get("status") == "confirmed"
+                    else REFLECTION_TOPIC_DORMANT_AFTER_DAYS
+                )
+                salience_threshold = 0.25 if unit.get("status") == "confirmed" else 0.4
+                reason = "reflective consolidation で低重要かつ長期間未再確認の topic を dormant 化したため。"
+            elif scope_type == "self" and unit.get("status") == "inferred" and memory_type in {"preference", "tendency"}:
+                dormant_after_days = (
+                    REFLECTION_INFERRED_SELF_TENDENCY_DORMANT_AFTER_DAYS
+                    if memory_type == "tendency"
+                    else REFLECTION_INFERRED_SELF_PREFERENCE_DORMANT_AFTER_DAYS
+                )
+                salience_threshold = 0.45
+                reason = f"reflective consolidation で長期間未再確認の inferred な自己 {memory_type} を dormant 化したため。"
+            else:
                 continue
 
-            dormant_after_days = (
-                REFLECTION_CONFIRMED_TOPIC_DORMANT_AFTER_DAYS
-                if unit.get("status") == "confirmed"
-                else REFLECTION_TOPIC_DORMANT_AFTER_DAYS
-            )
-            salience_threshold = 0.25 if unit.get("status") == "confirmed" else 0.4
             if float(unit.get("salience", 0.0)) > salience_threshold:
                 continue
             if days_since(unit.get("last_confirmed_at") or unit.get("formed_at"), finished_at) < dormant_after_days:
@@ -917,7 +931,7 @@ class MemoryReflectionSummaryMixin:
                     related_memory_unit_ids=[],
                     before_snapshot=unit,
                     after_snapshot=updated_unit,
-                    reason="reflective consolidation で低重要かつ長期間未再確認の topic を dormant 化したため。",
+                    reason=reason,
                     event_ids=unit.get("evidence_event_ids", []),
                 )
             )

@@ -94,6 +94,7 @@ class ServiceInputTracePersistMixin:
             capability_result_context=pipeline.get("capability_result_context"),
             current_visual_observations=pipeline.get("current_visual_observations"),
             self_state_context=pipeline.get("self_state_context"),
+            self_profile_context=pipeline.get("self_profile_context"),
             relationship_context=pipeline.get("relationship_context"),
             prediction_error_context=pipeline.get("prediction_error_context"),
             default_mode_context=pipeline.get("default_mode_context"),
@@ -244,6 +245,7 @@ class ServiceInputTracePersistMixin:
         recent_interaction_summary: list[dict[str, Any]] | None = None,
         configured_activity_topics: list[dict[str, str]] | None = None,
         is_api_request: bool = False,
+        self_profile_context: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         memory_set_id = state["selected_memory_set_id"]
         events = self._build_cycle_events(
@@ -327,6 +329,7 @@ class ServiceInputTracePersistMixin:
                 capability_result_context=capability_result_context,
                 current_visual_observations=current_visual_observations,
                 self_state_context=self_state_context,
+                self_profile_context=self_profile_context,
                 relationship_context=relationship_context,
                 prediction_error_context=prediction_error_context,
                 default_mode_context=default_mode_context,

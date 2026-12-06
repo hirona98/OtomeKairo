@@ -36,6 +36,8 @@ PERSONA_CONTEXT_ROLES = frozenset({
     "commitment_lifecycle_summary",
     "memory_reflection_summary",
     "memory_reflection_summary_review",
+    "memory_reflection_self_profile",
+    "memory_reflection_self_profile_review",
     "world_state",
     "activity_state",
     "visual_daily_grouping",
@@ -308,6 +310,7 @@ class DecisionContext:
     configured_activity_topics: list[dict[str, Any]] | None = None
     disclosure_context: dict[str, Any] | None = None
     observations: ObservationContext | None = None
+    self_profile_context: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +333,7 @@ class AutonomousStepContext:
     drive_state_summary: list[dict[str, Any]] | None = None
     disclosure_context: dict[str, Any] | None = None
     observations: ObservationContext | None = None
+    self_profile_context: dict[str, Any] | None = None
 
     def to_prompt_payload(self) -> dict[str, Any]:
         payload = {
@@ -344,6 +348,7 @@ class AutonomousStepContext:
             "last_result_context": self.last_result_context,
             "affect_context": self.affect_context,
             "self_state_context": self.self_state_context,
+            "self_profile_context": self.self_profile_context,
             "drive_state_summary": self.drive_state_summary,
             "observation_context": self.observation_context,
             "people_context": self.people_context or [],

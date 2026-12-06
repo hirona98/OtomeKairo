@@ -17,6 +17,7 @@ from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, drive_persona_key
 from otomekairo.memory.grounding import grounded_candidate, memory_evidence_sources
 from otomekairo.memory.interest import empty_interest_updates, prepare_interest_updates
 from otomekairo.memory.reflection.consolidator import ReflectiveConsolidator
+from otomekairo.memory.self_profile import build_memory_context_self_preferences
 from otomekairo.memory.utils import clamp_score, merged_event_ids, normalized_text_list, now_iso, optional_text
 from otomekairo.memory.vector import MemoryVectorIndexer
 from otomekairo.store.file_store import FileStore
@@ -118,6 +119,11 @@ class MemoryConsolidator:
             }
             for unit in active_commitments
         ]
+        interpretation_context["self_preferences"] = build_memory_context_self_preferences(
+            store=self.store,
+            memory_set_id=selected_memory_set_id,
+            current_time=finished_at,
+        )
         evidence_sources = memory_evidence_sources(
             input_text=input_text, speech_text=speech_payload["speech_text"] if speech_payload else None,
             decision=decision, memory_context=interpretation_context,
@@ -322,6 +328,7 @@ class MemoryConsolidator:
                         "dirty_reasons": [],
                         "llm_call_count": 0,
                     },
+                    "self_profile_reflection": self.reflective._empty_self_profile_reflection("queued"),
                     "affect_state_update": {
                         "result_status": "queued",
                         "created_affect_state_ids": [],
@@ -623,6 +630,7 @@ class MemoryConsolidator:
                 "dirty_reasons": [],
                 "llm_call_count": 0,
             },
+            "self_profile_reflection": self.reflective._empty_self_profile_reflection("not_started"),
             "affect_state_update": {
                 "result_status": "not_started",
                 "created_affect_state_ids": [],

@@ -46,6 +46,7 @@ PARALLEL_MEMORY_TYPES = {
     "commitment",
     "interpretation",
     "preference",
+    "tendency",
     "relation",
 }
 SEMANTIC_REFINE_THRESHOLD = 0.9
@@ -65,6 +66,8 @@ SALIENCE_HINT_SCORES = {
 SESSION_SCOPED_COMMITMENT_HOURS = 6
 SESSION_SCOPED_COMMITMENT_CONFIDENCE_CAP = 0.58
 SESSION_SCOPED_COMMITMENT_SALIENCE_CAP = 0.36
+SELF_PREFERENCE_INITIAL_CONFIDENCE_CAP = 0.72
+SELF_PREFERENCE_INITIAL_SALIENCE_FLOOR = 0.6
 NAMED_ENTITY_REF_PREFIXES = ("person:", "place:", "tool:")
 
 
@@ -875,6 +878,15 @@ class MemoryActionResolver:
             status = "inferred"
             confidence = min(confidence, SESSION_SCOPED_COMMITMENT_CONFIDENCE_CAP)
             salience = min(salience, SESSION_SCOPED_COMMITMENT_SALIENCE_CAP)
+        if (
+            memory_type == "preference"
+            and scope_type == "self"
+            and qualifiers.get("source") == "self_preference"
+            and status == "inferred"
+        ):
+            confidence = min(confidence, SELF_PREFERENCE_INITIAL_CONFIDENCE_CAP)
+            if confidence >= NO_WRITE_CONFIDENCE_FLOOR:
+                salience = max(salience, SELF_PREFERENCE_INITIAL_SALIENCE_FLOOR)
 
         return {
             "memory_type": memory_type,
@@ -925,6 +937,8 @@ class MemoryActionResolver:
             return max(salience, 0.76)
         if memory_type == "interpretation":
             return max(salience, 0.62)
+        if memory_type == "tendency":
+            return max(salience, 0.64)
         return salience
 
     def _normalize_ref_hint(self, value: Any, *, scope_type: str) -> str:

@@ -921,6 +921,51 @@ function renderDashboardInner() {
   container.replaceChildren(...items);
 }
 
+function renderDashboardSelfProfile() {
+  const container = element("dashboard-self-profile");
+  if (!container) {
+    return;
+  }
+  const { current } = dashboardSnapshotParts();
+  const profile = current.self_profile || {};
+  const items = [];
+
+  for (const tendency of (profile.tendencies || []).slice(0, 5)) {
+    const confirmed = tendency.status === "confirmed";
+    items.push(createDashboardItem({
+      title: "性格傾向",
+      badge: confirmed ? "定着" : "育成中",
+      badgeKind: confirmed ? "ok" : "waiting",
+      body: displayValue(tendency.summary_text),
+      meta: [
+        `salience ${formatScore(tendency.salience)}`,
+        `更新 ${formatDateTime(tendency.updated_at || tendency.last_confirmed_at || tendency.formed_at)}`,
+      ].filter(Boolean).join(" · "),
+    }));
+  }
+
+  for (const preference of (profile.preferences || []).slice(0, 12)) {
+    const confirmed = preference.status === "confirmed";
+    const polarityLabel = preference.polarity === "negative" ? "苦手" : "好み";
+    items.push(createDashboardItem({
+      title: polarityLabel,
+      badge: confirmed ? "定着" : "仮",
+      badgeKind: confirmed ? "ok" : "waiting",
+      body: displayValue(preference.summary_text),
+      meta: [
+        `salience ${formatScore(preference.salience)}`,
+        `更新 ${formatDateTime(preference.updated_at || preference.last_confirmed_at || preference.formed_at)}`,
+      ].filter(Boolean).join(" · "),
+    }));
+  }
+
+  if (!items.length) {
+    showDashboardEmpty(container, "経験から育った自分の好みや性格傾向はまだありません。");
+    return;
+  }
+  container.replaceChildren(...items);
+}
+
 function renderDashboardWorld() {
   const container = element("dashboard-world");
   const { detail, current } = dashboardSnapshotParts();
@@ -1199,6 +1244,7 @@ function renderDashboard() {
   renderDashboardHeader();
   renderDashboardActive();
   renderDashboardInner();
+  renderDashboardSelfProfile();
   renderDashboardWorld();
   renderDashboardMemory();
   renderDashboardCycles();

@@ -52,6 +52,7 @@ OtomeKairo では、人格設定と記憶を操作上は独立に扱う。
 | [RecallPackのLLM選別.md](RecallPackのLLM選別.md) | RecallPack 選別の LLM 契約 |
 | [event_evidenceの取得.md](event_evidenceの取得.md) | event_evidence の取得・項目・失敗・観測の契約 |
 | [内省要約のLLM生成.md](内省要約のLLM生成.md) | 内省要約生成の LLM 契約 |
+| [自己の好みと傾向の内省育成.md](自己の好みと傾向の内省育成.md) | 自己の好み（`preference`）と性格傾向（`tendency`）の内省育成・独立照合・`self_profile_context` |
 
 ## 意図的に採らないもの
 

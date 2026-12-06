@@ -12,6 +12,7 @@ from otomekairo.memory.reflection.constants import (
     REFLECTION_MEMORY_LIMIT,
     REFLECTIVE_SCOPE_TYPES,
 )
+from otomekairo.memory.reflection.self_profile import MemoryReflectionSelfProfileMixin
 from otomekairo.memory.reflection.summary import MemoryReflectionSummaryMixin
 from otomekairo.memory.utils import action_counts, now_iso, unique_memory_unit_ids
 from otomekairo.memory.vector import MemoryVectorIndexer
@@ -22,6 +23,7 @@ from otomekairo.store.file_store import FileStore
 class ReflectiveConsolidator(
     MemoryReflectionSummaryMixin,
     MemoryReflectionAffectMixin,
+    MemoryReflectionSelfProfileMixin,
 ):
     def __init__(
         self,
@@ -48,6 +50,7 @@ class ReflectiveConsolidator(
         # トリガー確認
         memory_set_id = state["selected_memory_set_id"]
         summary_generation = self._empty_summary_generation()
+        self_profile_reflection = self._empty_self_profile_reflection("not_started")
         affect_state_update = self._empty_affect_state_update("not_started")
         memory_link_update = self._empty_memory_link_update("not_started")
         latest_run = self.store.get_latest_reflection_run(memory_set_id)
@@ -69,6 +72,7 @@ class ReflectiveConsolidator(
                 "trigger_reasons": [],
                 "affected_memory_unit_ids": [],
                 "summary_generation": summary_generation,
+                "self_profile_reflection": self._empty_self_profile_reflection("not_triggered"),
                 "affect_state_update": self._empty_affect_state_update("not_triggered"),
                 "memory_link_update": self._empty_memory_link_update("not_triggered"),
                 "failure_reason": None,
@@ -139,6 +143,19 @@ class ReflectiveConsolidator(
                 affect_states=affect_states,
             )
 
+            self_profile_actions, self_profile_reflection = self._build_reflective_self_profile_actions(
+                memory_set_id=memory_set_id,
+                finished_at=finished_at,
+                window_episodes=episodes,
+                memory_actions=memory_actions,
+                affect_state_updates=affect_state_updates,
+                mood_state=mood_state,
+                affect_states=affect_states,
+                reflection_model_config=reflection_summary_model_config,
+                selected_persona=selected_persona,
+            )
+            reflection_actions.extend(self_profile_actions)
+
             # アクション構築
             previous_failed_scopes = []
             if isinstance(latest_run, dict):
@@ -163,11 +180,19 @@ class ReflectiveConsolidator(
                 trigger_reasons=trigger_reasons,
             )
             reflection_actions.extend(summary_actions)
+            self_profile_touched_ids = {
+                action["memory_unit_id"]
+                for action in self_profile_actions
+            }
             reflection_actions.extend(
                 self._build_reflective_confirmation_actions(
                     memory_set_id=memory_set_id,
                     finished_at=finished_at,
-                    active_units=active_units,
+                    active_units=[
+                        unit
+                        for unit in active_units
+                        if unit["memory_unit_id"] not in self_profile_touched_ids
+                    ],
                 )
             )
             reflection_actions.extend(
@@ -219,6 +244,7 @@ class ReflectiveConsolidator(
                     "affected_memory_unit_ids": affected_memory_unit_ids,
                     "action_counts": action_counts(reflection_actions),
                     "summary_generation": summary_generation,
+                    "self_profile_reflection": self_profile_reflection,
                     "affect_state_update": affect_state_update,
                     "memory_link_update": memory_link_update,
                     "failure_reason": failure_reason,
@@ -232,6 +258,7 @@ class ReflectiveConsolidator(
                 "trigger_reasons": trigger_reasons,
                 "affected_memory_unit_ids": affected_memory_unit_ids,
                 "summary_generation": summary_generation,
+                "self_profile_reflection": self_profile_reflection,
                 "affect_state_update": affect_state_update,
                 "memory_link_update": memory_link_update,
                 "failure_reason": failure_reason,
@@ -252,6 +279,7 @@ class ReflectiveConsolidator(
                     "affected_memory_unit_ids": unique_memory_unit_ids(reflection_actions),
                     "action_counts": action_counts(reflection_actions),
                     "summary_generation": summary_generation,
+                    "self_profile_reflection": self_profile_reflection,
                     "affect_state_update": affect_state_update,
                     "memory_link_update": memory_link_update,
                     "failure_reason": failure_reason,
@@ -263,6 +291,7 @@ class ReflectiveConsolidator(
                 "trigger_reasons": trigger_reasons,
                 "affected_memory_unit_ids": unique_memory_unit_ids(reflection_actions),
                 "summary_generation": summary_generation,
+                "self_profile_reflection": self_profile_reflection,
                 "affect_state_update": affect_state_update,
                 "memory_link_update": memory_link_update,
                 "failure_reason": failure_reason,

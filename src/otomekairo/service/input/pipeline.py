@@ -19,6 +19,7 @@ from otomekairo.llm.contexts import (
 )
 from otomekairo.interaction import InteractionContext
 from otomekairo.memory.event_references import apply_event_reference_repairs
+from otomekairo.memory.self_profile import build_self_profile_context
 from otomekairo.service.agent_skills import (
     SELF_INITIATED_SOURCE_KINDS,
     origin_source_kind_from_capability_request,
@@ -383,6 +384,7 @@ class ServiceInputPipelineMixin:
             initiative_context=pipeline_contexts["initiative_context"],
             capability_result_context=pipeline_contexts["capability_result_context"],
             self_state_context=pipeline_contexts["self_state_context"],
+            self_profile_context=pipeline_contexts.get("self_profile_context"),
             people_context=pipeline_contexts["people_context"],
             relationship_context=pipeline_contexts["relationship_context"],
             prediction_error_context=pipeline_contexts["prediction_error_context"],
@@ -574,6 +576,7 @@ class ServiceInputPipelineMixin:
             "initiative_context": pipeline_contexts["initiative_context"],
             "capability_result_context": pipeline_contexts["capability_result_context"],
             "self_state_context": pipeline_contexts["self_state_context"],
+            "self_profile_context": pipeline_contexts.get("self_profile_context"),
             "people_context": pipeline_contexts["people_context"],
             "relationship_context": pipeline_contexts["relationship_context"],
             "prediction_error_context": pipeline_contexts["prediction_error_context"],
@@ -1031,6 +1034,11 @@ class ServiceInputPipelineMixin:
             capability_result_context=capability_result_context,
             current_visual_observations=current_visual_observations,
         )
+        self_profile_context = build_self_profile_context(
+            store=self.store,
+            memory_set_id=state["selected_memory_set_id"],
+            current_time=started_at,
+        )
         people_context = self._build_people_context(
             state=state,
             current_input=current_input,
@@ -1117,6 +1125,7 @@ class ServiceInputPipelineMixin:
             "initiative_context": initiative_context,
             "capability_result_context": capability_result_context,
             "self_state_context": self_state_context,
+            "self_profile_context": self_profile_context,
             "people_context": people_context,
             "relationship_context": relationship_context,
             "prediction_error_context": prediction_error_context,
@@ -2355,6 +2364,7 @@ class ServiceInputPipelineMixin:
         recent_interactions: list[dict[str, Any]] | None = None,
         configured_activity_topics: list[dict[str, Any]] | None = None,
         disclosure_context: dict[str, Any] | None = None,
+        self_profile_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # decision生成
         if self._should_compare_self_activity_separately(
@@ -2385,6 +2395,7 @@ class ServiceInputPipelineMixin:
                 capability_result_context=capability_result_context,
                 current_visual_observations=current_visual_observations,
                 self_state_context=self_state_context,
+                self_profile_context=self_profile_context,
                 people_context=people_context,
                 relationship_context=relationship_context,
                 prediction_error_context=prediction_error_context,
@@ -2425,6 +2436,7 @@ class ServiceInputPipelineMixin:
             capability_result_context=capability_result_context,
             current_visual_observations=current_visual_observations,
             self_state_context=self_state_context,
+            self_profile_context=self_profile_context,
             people_context=people_context,
             relationship_context=relationship_context,
             prediction_error_context=prediction_error_context,
@@ -2739,6 +2751,7 @@ class ServiceInputPipelineMixin:
         recent_interactions: list[dict[str, Any]] | None = None,
         configured_activity_topics: list[dict[str, Any]] | None = None,
         disclosure_context: dict[str, Any] | None = None,
+        self_profile_context: dict[str, Any] | None = None,
     ) -> DecisionContext:
         return DecisionContext(
             observations=observations,
@@ -2762,6 +2775,7 @@ class ServiceInputPipelineMixin:
             capability_result_context=capability_result_context,
             current_visual_observations=current_visual_observations,
             self_state_context=self_state_context,
+            self_profile_context=self_profile_context,
             people_context=people_context,
             relationship_context=relationship_context,
             prediction_error_context=prediction_error_context,

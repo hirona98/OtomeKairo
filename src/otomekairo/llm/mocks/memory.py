@@ -158,6 +158,30 @@ class LLMMockMemoryMixin:
             for item in source_pack["summary_candidates"]
         ]}
 
+    def generate_memory_reflection_self_profile(
+        self, model_config: dict, source_pack: dict[str, Any],
+    ) -> dict[str, Any]:
+        self._assert_mock_model(model_config)
+        return {"updates": []}
+
+    def review_memory_reflection_self_profile(
+        self, model_config: dict, source_pack: dict[str, Any],
+    ) -> dict[str, Any]:
+        self._assert_mock_model(model_config)
+        return {
+            "reviews": [
+                {
+                    "candidate_ref": item["candidate_ref"],
+                    "reason_summary": "モック照合で根拠と人格枠内整合を確認した。",
+                    "evidence_supported": True,
+                    "within_persona_bounds": True,
+                    "beyond_persona_restatement": True,
+                    "durable_and_distinct": True,
+                }
+                for item in source_pack.get("candidates", [])
+            ]
+        }
+
     def _mock_episode_type(self, primary_recall_focus: str) -> str:
         # マッピング
         if primary_recall_focus in {"person", "state"}:
