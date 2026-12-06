@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CocoroAI</title>
+  <title>OtomeKairo</title>
   <link rel="icon" href="/ui/favicon.ico" sizes="any">
   <link rel="stylesheet" href="/ui/styles.css">
 </head>
@@ -13,7 +13,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="brand-block">
-        <h1>CocoroAI<span class="brand-suffix"> Powered by OtomeKairo</span></h1>
+        <h1>OtomeKairo<span class="brand-suffix"> The Core Engine Behind CocoroAI</span></h1>
       </div>
       <div class="topbar-actions">
         <div class="confirm-menu" id="confirm-menu">
@@ -588,7 +588,8 @@
                     <button type="button" class="danger-button" id="merge-person">選択中の人物へ統合</button>
                   </div>
                 </div>
-                <p class="field-hint field-hint-indent">人物ごとにプロフィールを記録しています。誤って別人物に分かれた記憶・会話履歴・声紋をパネル上部で選択中の人物へまとめます。統合元は一覧から削除され元に戻せません。</p>
+                <p class="field-hint field-hint-indent">
+                  人物ごとにプロフィールを記録しています。誤って別人物に分かれた記憶・会話履歴・声紋をパネル上部で選択中の人物へまとめます。統合元は一覧から削除され元に戻せません。</p>
               </div>
             </fieldset>
           </section>
@@ -718,9 +719,11 @@
               </div>
               <div class="setting-row">
                 <label for="desktop-capture-exclude-patterns">スキップタイトルパターン:</label>
-                <textarea id="desktop-capture-exclude-patterns" rows="8" spellcheck="false" aria-describedby="desktop-capture-exclude-patterns-hint"></textarea>
+                <textarea id="desktop-capture-exclude-patterns" rows="8" spellcheck="false"
+                  aria-describedby="desktop-capture-exclude-patterns-hint"></textarea>
               </div>
-              <p class="field-hint field-hint-indent" id="desktop-capture-exclude-patterns-hint">取得範囲がアクティブウインドウの場合に有効です</p>
+              <p class="field-hint field-hint-indent" id="desktop-capture-exclude-patterns-hint">取得範囲がアクティブウインドウの場合に有効です
+              </p>
             </div>
           </section>
 
@@ -1057,8 +1060,8 @@
                 </div>
                 <div class="setting-row">
                   <label for="camera-watcher-motion-threshold">差分比閾値（0～1）:</label>
-                  <input class="field-width-short" id="camera-watcher-motion-threshold" type="number" min="0.001" max="1"
-                    step="0.001">
+                  <input class="field-width-short" id="camera-watcher-motion-threshold" type="number" min="0.001"
+                    max="1" step="0.001">
                 </div>
                 <div class="setting-row">
                   <label for="camera-watcher-pixel-threshold">画素差分閾値（1～255）:</label>
