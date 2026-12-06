@@ -261,6 +261,8 @@ NON_SEMANTIC_QUALIFIER_KEYS = {
     "grounding",
     "evidence_sources",
     "visual_evidence",
+    "supporting_episode_ids",
+    "persona_alignment_note",
     "object_kind",
     "allow_parallel",
     "negates_previous",

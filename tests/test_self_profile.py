@@ -233,6 +233,45 @@ def test_self_preference_grounding_requires_speech_and_external_primary_source()
     with pytest.raises(ValueError, match="polarity"):
         validate_memory_grounding(missing_polarity, sources)
 
+    # scope=self への person_statement や inference による長期 preference すり抜けは拒否
+    person_stmt_self_pref = {
+        **valid_candidate,
+        "grounding": {
+            "evidence_refs": ["event:1"],
+            "support_kind": "person_statement",
+            "retention": "long_term",
+            "retention_reason": "すり抜け禁止。",
+        },
+    }
+    with pytest.raises(ValueError, match="scope=self"):
+        validate_memory_grounding(person_stmt_self_pref, sources)
+
+    person_stmt_self_fact = {
+        **valid_candidate,
+        "memory_type": "fact",
+        "qualifiers_hint": {},
+        "grounding": {
+            "evidence_refs": ["event:1"],
+            "support_kind": "person_statement",
+            "retention": "long_term",
+            "retention_reason": "すり抜け禁止。",
+        },
+    }
+    with pytest.raises(ValueError, match="scope=self"):
+        validate_memory_grounding(person_stmt_self_fact, sources)
+
+    inference_self_pref = {
+        **valid_candidate,
+        "grounding": {
+            "evidence_refs": ["event:1"],
+            "support_kind": "inference",
+            "retention": "long_term",
+            "retention_reason": "推測でのすり抜け禁止。",
+        },
+    }
+    with pytest.raises(ValueError, match="self_preference"):
+        validate_memory_grounding(inference_self_pref, sources)
+
 
 def test_turn_consolidation_rejects_tendency_and_saves_self_preference_as_inferred(tmp_path: Path):
     # tendency は同期 memory_interpretation 契約で拒否される
@@ -1497,3 +1536,191 @@ def test_reflective_affect_state_aggregates_multi_day_case_insensitive_topic_wit
     )
     assert r3["affect_state_update"]["updated_affect_state_ids"] == []
     assert r3["affect_state_update"]["result_status"] == "no_change"
+
+
+def test_self_profile_reflection_ignores_routine_affect_updates_and_marks_new_episodes(
+    tmp_path: Path, monkeypatch
+):
+    import otomekairo.memory.reflection.consolidator as refl_consolidator_mod
+
+    store, state = _make_store_and_state(tmp_path)
+    llm = Mock(spec=LLMClient)
+    llm.generate_memory_reflection_summary.side_effect = lambda **kw: {
+        "summaries": [{"scope_ref": s["scope_ref"], "summary_text": None} for s in kw["source_pack"]["scopes"]]
+    }
+    captured_packs: list[dict] = []
+
+    def fake_sp(**kw):
+        captured_packs.append(kw["source_pack"])
+        return {"updates": []}
+
+    llm.generate_memory_reflection_self_profile.side_effect = fake_sp
+    consolidator = MemoryConsolidator(store=store, llm=llm)
+    consolidator.vector_indexer.sync = Mock()
+
+    current_time = {"value": "2026-10-10T21:00:05+09:00"}
+    monkeypatch.setattr(refl_consolidator_mod, "now_iso", lambda: current_time["value"])
+
+    # Turn 1 & 2: warmth affect_state を作成（created）しつつ自己内省が1回走る
+    ep1, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-10T21:00:00+09:00",
+        user_text="1", assistant_text="a", salience=0.85,
+        episode_affects=[{
+            "target_scope_type": "relationship", "target_scope_key": "self|person:1",
+            "affect_label": "warmth", "vad": {"v": 0.6, "a": 0.1, "d": 0.2},
+            "intensity": 0.7, "confidence": 0.9, "summary_text": "温かい。",
+        }],
+    )
+    consolidator.reflective.run(
+        state=state, finished_at="2026-10-10T21:00:00+09:00", episode=ep1, memory_actions=[],
+    )
+    current_time["value"] = "2026-10-11T21:00:05+09:00"
+    ep2, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-11T21:00:00+09:00",
+        user_text="2", assistant_text="b", salience=0.85,
+        episode_affects=[{
+            "target_scope_type": "relationship", "target_scope_key": "self|person:1",
+            "affect_label": "warmth", "vad": {"v": 0.7, "a": 0.1, "d": 0.2},
+            "intensity": 0.8, "confidence": 0.9, "summary_text": "温かい。",
+        }],
+    )
+    r2 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-11T21:00:00+09:00", episode=ep2, memory_actions=[],
+    )
+    assert r2["affect_state_update"]["created_affect_state_ids"]
+    assert r2["self_profile_reflection"]["result_status"] == "no_change"
+    assert len(captured_packs) == 1
+
+    # Turn 3: 既存 warmth が routine updated になっても新規エピソード1件だけなら自己内省は skipped
+    current_time["value"] = "2026-10-12T21:00:05+09:00"
+    ep3, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-12T21:00:00+09:00",
+        user_text="3", assistant_text="c", salience=0.85,
+        episode_affects=[{
+            "target_scope_type": "relationship", "target_scope_key": "self|person:1",
+            "affect_label": "warmth", "vad": {"v": 0.7, "a": 0.1, "d": 0.2},
+            "intensity": 0.8, "confidence": 0.9, "summary_text": "温かい。",
+        }],
+    )
+    r3 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-12T21:00:00+09:00", episode=ep3, memory_actions=[],
+    )
+    assert r3["affect_state_update"]["updated_affect_state_ids"]
+    assert r3["self_profile_reflection"]["result_status"] == "skipped"
+    assert len(captured_packs) == 1
+
+    # Turn 4: 新規エピソード 2 件目が揃うと発火し、is_new_since_last_reflection が正しく付く
+    current_time["value"] = "2026-10-13T21:00:05+09:00"
+    ep4, _ = _seed_episode_with_events(
+        store, memory_set_id="memory_set:default", created_at="2026-10-13T21:00:00+09:00",
+        user_text="4", assistant_text="d", salience=0.85,
+    )
+    r4 = consolidator.reflective.run(
+        state=state, finished_at="2026-10-13T21:00:00+09:00", episode=ep4, memory_actions=[],
+    )
+    assert r4["self_profile_reflection"]["result_status"] == "no_change"
+    assert len(captured_packs) == 2
+    by_ep = {ep["episode_id"]: ep["is_new_since_last_reflection"] for ep in captured_packs[1]["episodes"]}
+    assert by_ep[ep1["episode_id"]] is False
+    assert by_ep[ep2["episode_id"]] is False
+    assert by_ep[ep3["episode_id"]] is True
+    assert by_ep[ep4["episode_id"]] is True
+
+
+def test_sync_self_preference_merges_minor_value_wording_differences_without_duplicating(tmp_path: Path):
+    store, _ = _make_store_and_state(tmp_path)
+    existing = _seed_self_unit(
+        store,
+        memory_set_id="memory_set:default",
+        memory_type="preference",
+        predicate="preference:curiosity_in_mechanical_instrument_structure",
+        object_ref_or_value="楽器や道具の中身や回路の仕組みを覗くことにワクワクする",
+        summary_text="楽器や道具の中身や仕組みを覗くことにワクワクする好みを持ち、機械的な好奇心が高い。",
+        status="confirmed",
+        confidence=0.92,
+        salience=0.9,
+        qualifiers={
+            "source": "self_preference",
+            "object_kind": "value",
+            "polarity": "positive",
+            "supporting_episode_ids": ["episode:1"],
+        },
+        formed_at="2026-09-14T21:15:00+09:00",
+        last_confirmed_at="2026-10-14T21:40:00+09:00",
+    )
+    consolidator = MemoryConsolidator(store=store, llm=Mock(spec=LLMClient))
+
+    # 同一 predicate・同一 summary・同一 polarity で object 表現が3文字だけ違う候補は reinforce へ統合される
+    same_summary_cand = {
+        "memory_type": "preference",
+        "scope": "self",
+        "subject_hint": "self",
+        "predicate_hint": "preference:curiosity_in_mechanical_instrument_structure",
+        "object_hint": {"kind": "value", "value": "楽器や道具の中身や仕組みを覗くことにワクワクする"},
+        "qualifiers_hint": {
+            "source": "self_preference",
+            "polarity": "positive",
+            "supporting_episode_ids": ["episode:2"],
+        },
+        "summary_text": "楽器や道具の中身や仕組みを覗くことにワクワクする好みを持ち、機械的な好奇心が高い。",
+        "evidence_text": "機械の構造を見てワクワクすると表明した。",
+        "confidence_hint": "high",
+    }
+    actions = consolidator.action_resolver.resolve_memory_actions_batch(
+        memory_set_id="memory_set:default",
+        finished_at="2026-11-09T21:20:00+09:00",
+        event_ids=["event:100"],
+        cycle_ids=["cycle:100"],
+        candidates=[same_summary_cand],
+        embedding_definition=None,
+    )
+    assert len(actions) == 1
+    assert actions[0]["operation"] == "reinforce"
+    assert actions[0]["memory_unit_id"] == existing["memory_unit_id"]
+    assert actions[0]["memory_unit"]["qualifiers"]["supporting_episode_ids"] == ["episode:1", "episode:2"]
+
+    # 一方、汎用 predicate（例: likes）で別対象・別本文の候補は上書き（refine）せず独立に create される
+    generic_existing = _seed_self_unit(
+        store,
+        memory_set_id="memory_set:default",
+        memory_type="preference",
+        predicate="likes",
+        object_ref_or_value="強炭酸レモネード",
+        summary_text="夏の強炭酸レモネードの爽快さを好む。",
+        status="inferred",
+        confidence=0.72,
+        salience=0.78,
+        qualifiers={
+            "source": "self_preference",
+            "object_kind": "value",
+            "polarity": "positive",
+            "supporting_episode_ids": ["episode:10"],
+        },
+        formed_at="2026-09-06T19:30:00+09:00",
+    )
+    distinct_topic_cand = {
+        "memory_type": "preference",
+        "scope": "self",
+        "subject_hint": "self",
+        "predicate_hint": "likes",
+        "object_hint": {"kind": "value", "value": "スパイシーなチャイ"},
+        "qualifiers_hint": {
+            "source": "self_preference",
+            "polarity": "positive",
+            "supporting_episode_ids": ["episode:20"],
+        },
+        "summary_text": "スパイスティーのピリッとした刺激と香りを好む。",
+        "evidence_text": "スパイシーなチャイへの好みを表明した。",
+        "confidence_hint": "high",
+    }
+    actions_distinct = consolidator.action_resolver.resolve_memory_actions_batch(
+        memory_set_id="memory_set:default",
+        finished_at="2026-09-20T21:30:00+09:00",
+        event_ids=["event:101"],
+        cycle_ids=["cycle:101"],
+        candidates=[distinct_topic_cand],
+        embedding_definition=None,
+    )
+    assert len(actions_distinct) == 1
+    assert actions_distinct[0]["operation"] == "create"
+    assert actions_distinct[0]["memory_unit_id"] != generic_existing["memory_unit_id"]

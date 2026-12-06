@@ -81,17 +81,18 @@ def build_self_profile_reflection_messages(
                 "- tendency では object_hint=null、polarity=null とし、predicate_hint に短い意味軸、summary_text に傾向の内容を記述します。\n"
                 "\n"
                 "## 操作の使い分け\n"
-                "- create: 新しい好み・傾向を立ち上げる（target_memory_ref=null）。\n"
-                "- reinforce: existing_self_preferences / existing_self_tendencies の既存項目が、その項目の supporting_episode_ids に含まれない新しいエピソード（主に new_episode_ids）で再確認・強化されたときだけ選ぶ"
-                "（predicate_hint / object_hint / polarity / summary_text はすべて null、evidence_episode_refs に未反映の新規エピソードを1件以上、evidence_event_refs >= 1）。"
+                "- create: 新しい好み・傾向を立ち上げる（target_memory_ref=null）。既存の項目と同じ方向性なら create せず reinforce / refine を使う。\n"
+                "- reinforce: existing_self_preferences / existing_self_tendencies の既存項目が、今回の新しいエピソード（episodes の is_new_since_last_reflection=true かつ対象項目の supporting_episode_ids に未登録の episode_id）で再確認・強化されたときだけ選ぶ"
+                "（predicate_hint / object_hint / polarity / summary_text はすべて null、evidence_episode_refs に未登録の新規エピソードを1件以上、evidence_event_refs >= 1）。"
+                "すでに status=confirmed かつ十分定着している項目（例: confidence >= 0.85）は内容に変化がない限り毎回の reinforce を省略し、主に status=inferred の再確認・昇格や明確な変化（refine / supersede / dormant）に絞る。"
                 "既知の supporting_episode_ids しか根拠がない項目は reinforce せず変更なしとする。\n"
                 "- refine: 既存項目の表現や条件を経験に合わせて具体化・微調整する（target_memory_ref 指定、evidence_episode_refs >= 1、evidence_event_refs >= 1）。\n"
-                "- supersede: 既存の好み・傾向が経験を通じて別の方向へ変わったため置き換える（target_memory_ref 指定、evidence_episode_refs >= 1、evidence_event_refs >= 1）。\n"
+                "- supersede: 既存の好み・傾向が経験を通じて別の方向へ変わったため置き換える（target_memory_ref 指定、evidence_episode_refs >= 1、evidence_event_refs >= 1）。好みが変化した場合は新項目を並存作成せず既存項目へ supersede を選ぶ。\n"
                 "- dormant: 最近の経験と合わなくなった、または支持が薄れた既存項目を前面から下げる（target_memory_ref 指定、predicate_hint / object_hint / polarity / summary_text はすべて null）。\n"
                 "\n"
                 "## 共通ルール\n"
-                "- persona_context に最初から明記されている設定をそのまま言い直しただけの候補は作りません。経験を通じて新たに具体化・育成された内容だけを選びます。\n"
-                "- 相手の好みや出来事の事実ではなく、あくまで自己（自分自身）の好み・傾向として裏付けられるものだけを選びます。\n"
+                "- source_events の role=assistant（自己自身の発話・選択・反応）を主語の基準として判断する。相手（role=person）が語った相手の好み（例: 相手の好きな食べ物や趣味）に対して相槌・共感・祝福を返しただけのやり取りは相手の好みであり、自己の好み・傾向には含めない。\n"
+                "- persona_context の役割・核となる価値観・基本姿勢を言い換えただけの候補（「〜を大切にしている」「〜という価値観が定着している」等）は作らず、persona_context に書かれていない具体的な対象・場面・行動の癖として経験から新たに具体化されたものだけを選ぶ。\n"
                 f"- summary_text は {MAX_MEMORY_REFLECTION_SUMMARY_LENGTH} 文字以内で簡潔に書き、改行や内部識別子を含めません。\n"
                 "- create / refine / supersede では persona_alignment_note に、persona_context の枠内とどう整合し、経験から何が新たに育ったかを簡潔に示します。\n"
                 "- target_memory_ref / evidence_episode_refs / evidence_event_refs は入力に提示された正本IDをそのまま使います。\n"
@@ -139,12 +140,15 @@ def build_self_profile_reflection_review_messages(
                 "\n"
                 "判定基準:\n"
                 "- evidence_supported: 参照された episodes / episode_affects / affect_states / source_events から主張と操作が実際に裏付けられる。\n"
+                "  source_events の発話者（role=assistant か role=person か）を必ず確認し、相手が語った相手の好み（例: 相手の好きな食べ物や趣味）に対して自己が相槌・共感・祝福を返しただけの候補は自己の好みではないため false にする。\n"
                 "  reinforce の場合は、対象項目の既存 supporting_episode_ids に含まれない新しいエピソードによって再確認されていることも確認する。\n"
-                "  他者の好みや単発の出来事の過剰一般化、根拠にない推測は false にします。\n"
+                "  単発の出来事の過剰一般化や根拠にない推測も false にする。\n"
                 "- within_persona_bounds: 候補が persona_context の核となるキャラ性・価値観・原則と矛盾せず、枠内での肉付け・癖に収まっている。\n"
                 "  dormant の場合は既存項目を下げる操作なので true とします。\n"
-                "- beyond_persona_restatement: create / refine / supersede の内容が persona_context に最初から書かれていることの言い換えではなく、"
-                "経験を通じて新たに具体化・育成された内容である。reinforce / dormant は既存項目の維持・整理なので true とします。\n"
+                "- beyond_persona_restatement: create / refine / supersede の内容を persona_context の各文と直接照合し、"
+                "persona_context に既に書かれている役割・価値観・対人姿勢を「〜が定着している」「〜を大切にしている」と言い換えただけの候補は false にする。"
+                "persona_context には書かれていない具体的な対象・場面・行動の癖として経験から新たに具体化されている場合だけ true にする。"
+                "reinforce / dormant は既存項目の維持・整理なので true とします。\n"
                 "- durable_and_distinct: 一時的な気分やその場限りの相槌ではなく継続的に保持する価値があり、"
                 "既存の active 項目や同時候補と重複していない。\n"
                 "\n"
@@ -310,8 +314,15 @@ def validate_self_profile_reflection_contract(
                     if isinstance(ep_id, str) and ep_id
                 }
                 if not any(ep_id not in known_episodes for ep_id in episode_refs):
+                    new_episode_ids = [
+                        ep_id
+                        for ep_id in (source_pack.get("new_episode_ids") or [])
+                        if isinstance(ep_id, str) and ep_id
+                    ]
                     raise LLMError(
-                        f"{label}.evidence_episode_refs は既存の supporting_episode_ids に含まれない新しいエピソードを1件以上含む必要があります。"
+                        f"{label}.evidence_episode_refs（対象 {target_ref}）は既存の supporting_episode_ids に含まれない新しいエピソードを1件以上含む必要があります。"
+                        f"指定={episode_refs!r}, 既知={sorted(known_episodes)!r}, 今回の新規候補={new_episode_ids!r}。"
+                        "新しい根拠がない場合はこの reinforce を外し、他に更新がなければ {\"updates\": []} を返してください。"
                     )
 
         if not isinstance(item["reason_summary"], str) or not item["reason_summary"].strip():

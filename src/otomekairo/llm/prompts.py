@@ -2111,7 +2111,9 @@ def _build_memory_interpretation_system_prompt() -> str:
         "人物に関する理解は元発話の speaker_ref と主語を照合します。構造化された person_ref をそのまま使い、人物参照のない第三者は今回の報告として episode に置きます。人物の習慣や内的注意状態は本人の申告を根拠にし、自己の例示や画面の表示内容はその出所の出来事として残します。\n"
         "当回の観測と過去の想起は、それぞれの source・場所・時刻の範囲で扱います。観測から見えた事実、推測、未確認の属性を区別し、今回の継続理解は一次資料が支える範囲に揃えます。\n"
         "自己の約束は実際の speech と実行登録を根拠にし、受諾・登録・待機・履行完了を区別します。自己が履行する残りは commitment_actor=self と episode.open_loops に保持します。自己の支援姿勢や会話の相槌はその回の経験として扱います。\n"
-        "継続理解の変更では同じ対象・memory_type・意味軸の既存 predicate を引き継ぎ、変更後の内容を object_hint と qualifiers_hint で表します。自己の好みの更新や変化でも memory_context.self_preferences に提示された既存 predicate を引き継ぎます。独立した意味軸には新しい predicate_hint を付けます。\n"
+        "継続理解の変更では同じ対象・memory_type・意味軸の既存 predicate を引き継ぎ、変更後の内容を object_hint と qualifiers_hint で表します。"
+        "自己の好みの再確認や更新では memory_context.self_preferences に提示された既存 predicate と同じ対象なら object_ref_or_value も引き継ぎ、support_kind=self_preference を使います。"
+        "他者（マスターや別の人物）の好みや事実は scope=entity（subject_hint=person:<key>）や relationship へ分け、scope=self には person_* を使いません。独立した意味軸には新しい predicate_hint を付けます。\n"
         + _autonomous_memory_identity_instruction()
         + _memory_correction_scope_instruction()
         + "target_candidates の revision の形成時の根拠と現在の snapshot を照合します。当時から誤った主張の訂正は selected_targets に revision_id / memory_unit_id / reason_summary を返し correction_status=selected とします。該当しなければ no_correction / [] です。誤った主張を含む派生要約も、その revision の主張に照らして個別に評価します。\n"

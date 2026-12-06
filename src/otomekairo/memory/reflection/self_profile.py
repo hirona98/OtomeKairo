@@ -98,7 +98,7 @@ class MemoryReflectionSelfProfileMixin:
         if len(new_episodes) >= REFLECTION_SELF_PROFILE_MIN_TRIGGER_EPISODES:
             return True
         if any(
-            isinstance(record, dict) and record.get("update_kind") in {"created", "updated"}
+            isinstance(record, dict) and record.get("update_kind") == "created"
             for record in affect_state_updates
         ):
             return True
@@ -391,6 +391,7 @@ class MemoryReflectionSelfProfileMixin:
         events_by_id: dict[str, dict[str, Any]],
     ) -> dict[str, Any]:
         episode_ids_by_cycle = self._episode_ids_by_cycle(episodes)
+        new_episode_id_set = set(new_episode_ids)
         source_events = {
             event_id: _format_source_event_for_self_profile(event)
             for event_id, event in events_by_id.items()
@@ -412,6 +413,7 @@ class MemoryReflectionSelfProfileMixin:
             "episodes": [
                 {
                     "episode_id": episode["episode_id"],
+                    "is_new_since_last_reflection": episode["episode_id"] in new_episode_id_set,
                     "episode_type": episode.get("episode_type"),
                     "primary_scope_type": episode.get("primary_scope_type"),
                     "primary_scope_key": episode.get("primary_scope_key"),

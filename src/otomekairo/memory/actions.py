@@ -682,18 +682,38 @@ class MemoryActionResolver:
             action["correction"] = correction
         return action
 
-    def is_same_memory(self, existing: dict[str, Any], candidate: dict[str, Any]) -> bool:
-        # object比較
-        if existing.get("object_ref_or_value") != candidate.get("object_ref_or_value"):
+    def _same_self_preference_axis(self, existing: dict[str, Any], candidate: dict[str, Any]) -> bool:
+        if existing.get("scope_type") != "self" or candidate.get("scope_type") != "self":
             return False
+        if existing.get("memory_type") != "preference" or candidate.get("memory_type") != "preference":
+            return False
+        if self._has_structural_update_signal(candidate) or self._polarity_conflicts(existing, candidate):
+            return False
+        existing_qualifiers = existing.get("qualifiers") if isinstance(existing.get("qualifiers"), dict) else {}
+        candidate_qualifiers = candidate.get("qualifiers") if isinstance(candidate.get("qualifiers"), dict) else {}
+        if existing_qualifiers.get("object_kind") == "reference" or candidate_qualifiers.get("object_kind") == "reference":
+            return False
+        return self._semantic_qualifiers(existing_qualifiers) == self._semantic_qualifiers(candidate_qualifiers)
 
+    def is_same_memory(self, existing: dict[str, Any], candidate: dict[str, Any]) -> bool:
         # commitment比較
         if existing.get("commitment_state") != candidate.get("commitment_state"):
             return False
 
         # qualifier比較
-        return self._semantic_qualifiers(existing.get("qualifiers", {})) == self._semantic_qualifiers(
+        if self._semantic_qualifiers(existing.get("qualifiers", {})) != self._semantic_qualifiers(
             candidate.get("qualifiers", {})
+        ):
+            return False
+
+        # object比較
+        if existing.get("object_ref_or_value") == candidate.get("object_ref_or_value"):
+            return True
+
+        # 同一 predicate・同一極性の自己 preference で本文が一致する場合は表現揺れとして同一扱いとする。
+        return (
+            self._same_self_preference_axis(existing, candidate)
+            and optional_text(existing.get("summary_text")) == optional_text(candidate.get("summary_text"))
         )
 
     def can_refine(self, existing: dict[str, Any], candidate: dict[str, Any]) -> bool:

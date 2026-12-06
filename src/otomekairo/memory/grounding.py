@@ -153,6 +153,22 @@ def validate_memory_grounding(candidate: dict[str, Any], sources: list[dict[str,
         raise ValueError("unsupported の候補は episode_only に置きます。")
     if "source" in candidate["qualifiers_hint"]:
         raise ValueError("根拠分類は grounding.support_kind に置きます。qualifiers_hint.source は使いません。")
+    if candidate["scope"] == "self" and kind in PERSON_SUPPORT_KINDS:
+        raise ValueError(
+            "person_* は本人発話による人物・関係・話題・世界の根拠であり、scope=self には使いません。"
+            "自己の好みは support_kind=self_preference、自己の約束は support_kind=self_commitment、"
+            "他者の好みや事実は scope=entity / relationship に記録してください。"
+        )
+    if (
+        candidate["scope"] == "self"
+        and candidate["memory_type"] == "preference"
+        and grounding["retention"] == "long_term"
+        and kind != "self_preference"
+    ):
+        raise ValueError(
+            "scope=self の長期 preference 候補は support_kind=self_preference を使い、"
+            "当回の自己の speech と外界の一次資料の双方を参照してください。"
+        )
     if kind == "self_preference":
         if (
             candidate["scope"] != "self"
