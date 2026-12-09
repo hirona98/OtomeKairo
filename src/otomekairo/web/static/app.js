@@ -3028,7 +3028,7 @@ function renderAudioOutputDestinationOptions(selectedDestination) {
   const choices = state.localAudioSupported
     ? [
       ["otomekairo", "OtomeKairo"],
-      ["cocoro_console", "CocoroConsole"],
+      ["cocoro_console", "CocoroConsole優先"],
       ["browser", "ブラウザ"],
     ]
     : [
@@ -3055,6 +3055,9 @@ function renderMicrophoneSettings() {
   const audioOutput = state.avatarSpeech.audio_output_settings;
   renderAudioOutputDestinationOptions(audioOutput.destination);
   element("local-output-device-row").hidden = !state.localAudioSupported;
+  element("audio-output-hint").textContent = state.localAudioSupported
+    ? "選択した種類で起動中のすべてのクライアントへ同じ音声を配信します。CocoroConsole優先では、CocoroConsole接続時はCocoroConsoleから、未接続時はOtomeKairoから出力します。"
+    : "選択した種類で起動中のすべてのクライアントへ同じ音声を配信します。";
   renderLocalOutputDevices(audioOutput.local_output_device);
   element("vad-probability-threshold").value = microphone.vad_probability_threshold;
   element("speaker-recognition-threshold").value = microphone.speaker_recognition_threshold;

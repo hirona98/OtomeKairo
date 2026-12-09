@@ -717,6 +717,71 @@ class AudioRuntimeControlTests(unittest.TestCase):
             finally:
                 service.close_audio_runtime()
 
+    def test_snapshot_resolves_audio_output_client_count_for_cocoro_console_priority(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as temp_dir:
+            service = OtomeKairoService(Path(temp_dir))
+            try:
+                state = service.store.read_state()
+                state["audio_output_settings"]["destination"] = "cocoro_console"
+                service.store.write_state(state)
+
+                local_socket = FakeWebSocket()
+                local_session_id = service.register_event_stream_connection(local_socket)
+                service.handle_event_stream_message(
+                    local_session_id,
+                    {
+                        "type": "hello",
+                        "client_id": "microphone-connector-main:audio-output",
+                        "client_kind": "otomekairo_audio",
+                        "caps": [],
+                        "event_subscriptions": ["assistant_audio"],
+                    },
+                )
+
+                with patch("otomekairo.defaults.os.name", "posix"):
+                    snapshot = service._audio_runtime.snapshot()
+                    self.assertEqual(
+                        snapshot["audio_output_destination"],
+                        "cocoro_console",
+                    )
+                    self.assertEqual(snapshot["audio_output_client_count"], 1)
+
+                with patch("otomekairo.defaults.os.name", "nt"):
+                    windows_snapshot = service._audio_runtime.snapshot()
+                    self.assertEqual(
+                        windows_snapshot["audio_output_destination"],
+                        "cocoro_console",
+                    )
+                    self.assertEqual(windows_snapshot["audio_output_client_count"], 0)
+
+                for client_id in ("console-1", "console-2"):
+                    console_socket = FakeWebSocket()
+                    console_session_id = service.register_event_stream_connection(
+                        console_socket
+                    )
+                    service.handle_event_stream_message(
+                        console_session_id,
+                        {
+                            "type": "hello",
+                            "client_id": client_id,
+                            "client_kind": "cocoro_console",
+                            "caps": [],
+                            "event_subscriptions": ["assistant_audio"],
+                        },
+                    )
+
+                with patch("otomekairo.defaults.os.name", "posix"):
+                    preferred_snapshot = service._audio_runtime.snapshot()
+                    self.assertEqual(
+                        preferred_snapshot["audio_output_destination"],
+                        "cocoro_console",
+                    )
+                    self.assertEqual(preferred_snapshot["audio_output_client_count"], 2)
+            finally:
+                service.close_audio_runtime()
+
 
 if __name__ == "__main__":
     unittest.main()

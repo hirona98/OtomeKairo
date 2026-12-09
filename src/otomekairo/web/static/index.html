@@ -683,7 +683,7 @@
                   <label for="audio-output-destination">出力先:</label>
                   <select id="audio-output-destination">
                     <option value="otomekairo">OtomeKairo</option>
-                    <option value="cocoro_console">CocoroConsole</option>
+                    <option value="cocoro_console">CocoroConsole優先</option>
                     <option value="browser">ブラウザ</option>
                   </select>
                 </div>
@@ -693,7 +693,7 @@
                     <option value="">未選択</option>
                   </select>
                 </div>
-                <p class="field-hint field-hint-indent">選択した種類で起動中のすべてのクライアントへ同じ音声を配信します。</p>
+                <p class="field-hint field-hint-indent" id="audio-output-hint">選択した種類で起動中のすべてのクライアントへ同じ音声を配信します。CocoroConsole優先では、CocoroConsole接続時はCocoroConsoleから、未接続時はOtomeKairoから出力します。</p>
               </div>
             </fieldset>
           </section>

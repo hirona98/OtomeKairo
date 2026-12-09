@@ -24,6 +24,7 @@ from otomekairo.event_stream import ServerWebSocket, WebSocketProtocolError
 from otomekairo.memory.utils import local_now, now_iso
 from otomekairo.service.common import ServiceError, debug_log
 from otomekairo.store.persons import direct_interaction_ref_for_person
+from otomekairo.tts.runtime import resolve_audio_output_target
 
 
 AUDIO_PROTOCOL_VERSION = "2"
@@ -567,11 +568,10 @@ class AudioRuntime:
         audio_output_settings = state["audio_output_settings"]
         selected_avatar = state["avatars"][state["selected_avatar_id"]]
         tts_enabled = bool(selected_avatar["tts"]["enabled"])
-        output_client_kind = {
-            "otomekairo": "otomekairo_audio",
-            "cocoro_console": "cocoro_console",
-            "browser": "browser",
-        }[audio_output_settings["destination"]]
+        _, output_client_kind = resolve_audio_output_target(
+            audio_output_settings["destination"],
+            self._service._event_stream_registry,
+        )
         with self._lock:
             active = self._active_connection
             activation_required = (

@@ -19,6 +19,31 @@ from otomekairo.tts.provider import (
 
 TTS_QUEUE_CAPACITY = 32
 
+AUDIO_OUTPUT_CLIENT_KINDS = {
+    "otomekairo": "otomekairo_audio",
+    "cocoro_console": "cocoro_console",
+    "browser": "browser",
+}
+
+
+def resolve_audio_output_target(
+    destination: str,
+    event_stream_registry: Any,
+) -> tuple[str, str]:
+    effective_destination = destination
+    # Linux では CocoroConsole優先（保存値 cocoro_console）として、
+    # CocoroConsole が未接続のときにローカル出力（otomekairo）へ配送する。
+    if (
+        effective_destination == "cocoro_console"
+        and is_local_audio_supported()
+        and event_stream_registry.subscriber_count(
+            "assistant_audio",
+            client_kind="cocoro_console",
+        ) == 0
+    ):
+        effective_destination = "otomekairo"
+    return effective_destination, AUDIO_OUTPUT_CLIENT_KINDS[effective_destination]
+
 
 @dataclass(slots=True)
 class _TtsDelivery:
@@ -88,22 +113,10 @@ class TtsRuntime:
         if tts_definition.get("enabled") is not True:
             return self._terminal_reservation("disabled", None)
 
-        destination = state["audio_output_settings"]["destination"]
-        # Linux では CocoroConsole が起動していない場合、発話受付時点でローカル出力へ切り替える。
-        if (
-            destination == "cocoro_console"
-            and is_local_audio_supported()
-            and self._service._event_stream_registry.subscriber_count(
-                "assistant_audio",
-                client_kind="cocoro_console",
-            ) == 0
-        ):
-            destination = "otomekairo"
-        target_client_kind = {
-            "otomekairo": "otomekairo_audio",
-            "cocoro_console": "cocoro_console",
-            "browser": "browser",
-        }[destination]
+        destination, target_client_kind = resolve_audio_output_target(
+            state["audio_output_settings"]["destination"],
+            self._service._event_stream_registry,
+        )
         if self._service._event_stream_registry.subscriber_count(
             "assistant_audio",
             client_kind=target_client_kind,

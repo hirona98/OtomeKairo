@@ -238,7 +238,7 @@ response:
 `current_state.relation_index` は `relation_index_id / source_ref / target_ref / relation_predicate / derived_status / confidence / salience / last_evidence_at / supporting_memory_unit_count / supporting_memory_link_count / representative_summary` を返す。
 `current_state.relation_index` は読み取り専用であり、支持元の本文や revision 本文を含めない。
 `runtime_detail` は scheduler、memory postprocess、visual daily worker、capability request 待ち、due `autonomous_run` のような runtime state を返す。
-`runtime_detail.audio_runtime_state` は音声 model、connector、入力リース、VAD、発話キュー、話者登録、直近発話結果、保存済み音声出力先と接続中出力 client 数の process-local snapshot を返す。
+`runtime_detail.audio_runtime_state` は音声 model、connector、入力リース、VAD、発話キュー、話者登録、直近発話結果、保存済み音声出力先と接続中出力 client 数の process-local snapshot を返す。`audio_output_client_count` は [../audio/音声出力.md](../audio/音声出力.md) の出力先解決規則に基づく現時点の配送先 `client_kind` の購読 client 数を返す。
 `model_ids`は`silero_vad`と`speaker_embedding`を持ち、各値は現在読み込んだmodel ID、未読み込み時は`null`とする。
 `normal_activation`は`state`（`waiting / active`）、`active_until`、保存済みの音声起動ワード配列`wake_words`を持つ。
 音声起動ワードが空、または明示入力session中で期限を使わない場合、`state=active / active_until=null`を返す。
