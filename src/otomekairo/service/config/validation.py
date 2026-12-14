@@ -95,9 +95,12 @@ class ServiceConfigValidationMixin:
     def _validate_console_display_settings(self, definition: Any) -> None:
         if not isinstance(definition, dict):
             raise ServiceError(400, "invalid_console_display_settings", "display must be an object.")
+        # 表示先だけは省略可能。省略時はデスクトップ表示を指定したものとする。
+        definition = {"output_target": "desktop", **definition}
         self._validate_exact_fields(
             definition,
             {
+                "output_target",
                 "restore_window_position",
                 "topmost",
                 "escape_cursor",
@@ -119,6 +122,12 @@ class ServiceConfigValidationMixin:
             },
             "console_display_settings",
         )
+        if definition["output_target"] not in ("desktop", "elf_mn1"):
+            raise ServiceError(
+                400,
+                "invalid_console_display_settings",
+                "display.output_target must be desktop or elf_mn1.",
+            )
         for field_name in (
             "restore_window_position",
             "topmost",

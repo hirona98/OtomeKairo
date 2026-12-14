@@ -139,6 +139,7 @@ def build_default_console_client_settings(client_id: str) -> dict:
             "cocoro_shell_port": 55605,
         },
         "display": {
+            "output_target": "desktop",
             "restore_window_position": False,
             "topmost": True,
             "escape_cursor": False,

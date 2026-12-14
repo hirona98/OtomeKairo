@@ -45,6 +45,7 @@ class ConsoleClientConfigApiTests(unittest.TestCase):
         self.assertEqual(response["last_connected_at"], service.now)
         self.assertEqual(response["settings"]["client_id"], "console-main")
         self.assertEqual(response["settings"]["process"]["console_api_port"], 55600)
+        self.assertEqual(response["settings"]["display"]["output_target"], "desktop")
         self.assertEqual(response["settings"]["display"]["avatar_position_x"], 0.0)
         self.assertEqual(response["settings"]["display"]["avatar_position_y"], 0.0)
         self.assertEqual(
@@ -57,6 +58,37 @@ class ConsoleClientConfigApiTests(unittest.TestCase):
         animations = response["settings"]["motion"]["animation_sets"][0]["animations"]
         self.assertEqual(len(animations), 215)
         self.assertEqual(animations[0]["animation_name"], "DT_01_wait_natural_F_001_FBX")
+
+    def test_display_target_is_per_client_and_optional(self) -> None:
+        service = DummyService()
+        first = service.connect_console_client("token", "console-first")
+        service.connect_console_client("token", "console-second")
+        settings = deepcopy(first["settings"])
+        display = settings["display"]
+        display["output_target"] = "elf_mn1"
+        service.replace_console_client_editor_state("token", "console-first", settings)
+        reconnected = service.connect_console_client("token", "console-first")
+        self.assertEqual(reconnected["settings"]["display"], display)
+        other = service.get_console_client_editor_state("token", "console-second")
+        self.assertEqual(other["settings"]["display"]["output_target"], "desktop")
+
+        del display["output_target"]
+        service.patch_console_client_settings("token", "console-first", {"display": display})
+        updated = service.patch_console_client_settings(
+            "token", "console-first", {"desktop_capture": {"enabled": True}}
+        )
+        self.assertEqual(updated["settings"]["display"], display)
+
+    def test_display_rejects_unsupported_output_target(self) -> None:
+        service = DummyService()
+        connected = service.connect_console_client("token", "console-main")
+        display = connected["settings"]["display"]
+        for value in ("", "other", None, True, []):
+            with self.subTest(value=value), self.assertRaises(ServiceError) as raised:
+                service.patch_console_client_settings(
+                    "token", "console-main", {"display": {**display, "output_target": value}}
+                )
+            self.assertEqual(raised.exception.error_code, "invalid_console_display_settings")
 
     def test_last_connected_uses_connect_operation_only(self) -> None:
         service = DummyService()
