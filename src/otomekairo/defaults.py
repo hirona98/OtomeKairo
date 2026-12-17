@@ -140,6 +140,12 @@ def build_default_console_client_settings(client_id: str) -> dict:
         },
         "display": {
             "output_target": "desktop",
+            "elf_mn1": {
+                "background": "none",
+                "avatar": {"x": 0, "y": 0, "z": 0},
+                "camera": {"x": 0, "y": 0, "z": 0},
+                "zoom": 100,
+            },
             "restore_window_position": False,
             "topmost": True,
             "escape_cursor": False,
