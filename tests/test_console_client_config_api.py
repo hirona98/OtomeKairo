@@ -90,47 +90,27 @@ class ConsoleClientConfigApiTests(unittest.TestCase):
                 )
             self.assertEqual(raised.exception.error_code, "invalid_console_display_settings")
 
-    def test_elf_mn1_view_is_per_client_and_optional(self) -> None:
-        service = DummyService()
-        first = service.connect_console_client("token", "console-first")["settings"]
-        second = service.connect_console_client("token", "console-second")["settings"]
-        display = first["display"]
-        view = display["elf_mn1"]
-        self.assertEqual(view["background"], "none")
-        self.assertEqual(view["zoom"], 100)
-        view["avatar"].update(x=30, y=-30, z=15)
-        view["camera"].update(x=-0.5, y=12, z=-15)
-        for background, zoom in (("living", 75), ("study", 105.5), ("terrace", 200), ("local", 100)):
-            view.update(background=background, zoom=zoom)
-            service.replace_console_client_editor_state("token", "console-first", first)
-            saved = service.connect_console_client("token", "console-first")["settings"]
-            self.assertEqual(saved["display"], display)
-        other = service.connect_console_client("token", "console-second")["settings"]
-        self.assertEqual(other["display"], second["display"])
-        del display["elf_mn1"]
-        patched = service.patch_console_client_settings("token", "console-first", {"display": display})
-        self.assertEqual(patched["settings"]["display"], display)
-
-    def test_invalid_elf_mn1_view_does_not_replace_saved_display(self) -> None:
+    def test_display_rejects_elf_mn1_section(self) -> None:
         service = DummyService()
         display = service.connect_console_client("token", "console-main")["settings"]["display"]
-        view = display["elf_mn1"]
-        for invalid in (
-            None, {}, {**view, "background": "unknown"}, {**view, "other": True},
-            {**view, "background": "local", "local": {"path": "desk.glb"}},
-            {**view, "zoom": 74}, {**view, "zoom": 201}, {**view, "zoom": float("nan")},
-            {**view, "avatar": {"x": 1, "y": 2}}, {**view, "camera": None},
-            {**view, "avatar": {**view["avatar"], "y": True}},
-            {**view, "camera": {**view["camera"], "z": 15.1}},
-            {**view, "camera": {**view["camera"], "x": -31}},
-        ):
-            with self.subTest(value=invalid), self.assertRaises(ServiceError) as raised:
-                service.patch_console_client_settings(
-                    "token", "console-main", {"display": {**display, "elf_mn1": invalid}}
-                )
-            self.assertEqual(raised.exception.error_code, "invalid_console_display_settings")
-        saved = service.get_console_client_editor_state("token", "console-main")["settings"]
-        self.assertEqual(saved["display"], display)
+        self.assertNotIn("elf_mn1", display)
+        with self.assertRaises(ServiceError) as raised:
+            service.patch_console_client_settings(
+                "token",
+                "console-main",
+                {
+                    "display": {
+                        **display,
+                        "elf_mn1": {
+                            "background": "none",
+                            "avatar": {"x": 0, "y": 0, "z": 0},
+                            "camera": {"x": 0, "y": 0, "z": 0},
+                            "zoom": 100,
+                        },
+                    }
+                },
+            )
+        self.assertEqual(raised.exception.error_code, "invalid_console_display_settings_fields")
 
     def test_last_connected_uses_connect_operation_only(self) -> None:
         service = DummyService()

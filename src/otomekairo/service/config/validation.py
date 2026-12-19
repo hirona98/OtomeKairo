@@ -95,10 +95,7 @@ class ServiceConfigValidationMixin:
     def _validate_console_display_settings(self, definition: Any) -> None:
         if not isinstance(definition, dict):
             raise ServiceError(400, "invalid_console_display_settings", "display must be an object.")
-        # ELF-MN1 の調整を省略した端末には保存値を補わない。
         definition = {"output_target": "desktop", **definition}
-        if "elf_mn1" in definition:
-            self._validate_elf_mn1_settings(definition.pop("elf_mn1"))
         self._validate_exact_fields(
             definition,
             {
@@ -175,26 +172,6 @@ class ServiceConfigValidationMixin:
         self._validate_console_escape_positions(definition.get("escape_positions"))
         self._validate_console_message_window(definition.get("message_window"))
         self._validate_console_window_placements(definition.get("window_placements"))
-
-    def _validate_elf_mn1_settings(self, settings: Any) -> None:
-        def invalid(field: str) -> ServiceError:
-            return ServiceError(400, "invalid_console_display_settings", f"display.elf_mn1{field} is invalid.")
-
-        if not isinstance(settings, dict) or set(settings) != {"background", "avatar", "camera", "zoom"}:
-            raise invalid("")
-        if settings["background"] not in ("none", "living", "study", "terrace", "local"):
-            raise invalid(".background")
-        zoom = settings["zoom"]
-        if type(zoom) not in (int, float) or not 75 <= zoom <= 200:
-            raise invalid(".zoom")
-        for name in ("avatar", "camera"):
-            position = settings[name]
-            if not isinstance(position, dict) or set(position) != {"x", "y", "z"}:
-                raise invalid(f".{name}")
-            for axis, limit in (("x", 30), ("y", 30), ("z", 15)):
-                value = position[axis]
-                if type(value) not in (int, float) or not -limit <= value <= limit:
-                    raise invalid(f".{name}.{axis}")
 
     def _validate_console_escape_positions(self, entries: Any) -> None:
         if not isinstance(entries, list):
