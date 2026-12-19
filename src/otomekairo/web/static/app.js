@@ -17,6 +17,7 @@ const state = {
   apiDocs: null,
   audioInputDevices: null,
   audioOutputDevices: null,
+  savedSettingsSnapshots: null,
   localAudioSupported: true,
   audioRuntime: null,
   activeEnrollment: null,
@@ -2611,10 +2612,49 @@ async function loadSettingsDrafts() {
     state.selectedCameraId = state.camera.camera_sources[0]?.vision_source_id || "";
     state.selectedMcpId = state.mcp.mcp_servers[0]?.mcp_server_id || "";
     state.selectedAgentSkillSourceId = state.agentSkills.agent_skill_sources[0]?.source_id || "";
+    captureSettingsSnapshots();
     renderSettings();
   } catch (error) {
     showNotice(error.message, true);
   }
+}
+
+// オブジェクトのキー順に依存しない比較用 JSON を生成する。
+function canonicalJson(value) {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  if (value && typeof value === "object") {
+    const entries = Object.keys(value)
+      .sort()
+      .filter((key) => value[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function buildConsoleSettingsPatch(consoleClient) {
+  if (!consoleClient?.settings) {
+    return null;
+  }
+  return {
+    process: consoleClient.settings.process,
+    avatar_presentations: consoleClient.settings.avatar_presentations,
+  };
+}
+
+function captureSettingsSnapshots() {
+  state.savedSettingsSnapshots = {
+    editor: canonicalJson(state.editor),
+    avatarSpeech: canonicalJson(state.avatarSpeech),
+    camera: canonicalJson(state.camera),
+    environment: canonicalJson(state.environment),
+    mcp: canonicalJson(state.mcp),
+    agentSkills: canonicalJson(state.agentSkills),
+    consoleClientPatch: canonicalJson(buildConsoleSettingsPatch(state.consoleClient)),
+    desktopCaptureSettings: canonicalJson(state.desktopCaptureSettings),
+  };
 }
 
 // コレクション内の名前重複を検出し、最初の重複名を返す。空文字は対象外。
@@ -2640,112 +2680,168 @@ async function saveSettings({ closeAfterSave = false } = {}) {
   state.savingSettings = true;
   try {
     syncAllForms();
-    const duplicateCameraName = findDuplicateName(
-      (state.camera?.camera_sources || []).map((camera) => camera.display_name),
-    );
-    if (duplicateCameraName) {
-      showNotice(`カメラの表示名「${duplicateCameraName}」が重複しています。`, true);
+    const snapshots = state.savedSettingsSnapshots || {};
+    const pendingClones = (state.editor.memory_sets || []).filter((memory) => {
+      const meta = memoryDraftMeta(memory.memory_set_id);
+      return !meta.serverBacked && Boolean(meta.cloneSourceMemorySetId);
+    });
+    const editorChanged = pendingClones.length > 0 || canonicalJson(state.editor) !== snapshots.editor;
+    const avatarSpeechChanged = canonicalJson(state.avatarSpeech) !== snapshots.avatarSpeech;
+    const cameraChanged = canonicalJson(state.camera) !== snapshots.camera;
+    const environmentChanged = canonicalJson(state.environment) !== snapshots.environment;
+    const mcpChanged = canonicalJson(state.mcp) !== snapshots.mcp;
+    const agentSkillsChanged = canonicalJson(state.agentSkills) !== snapshots.agentSkills;
+    const consoleSettingsPatch = buildConsoleSettingsPatch(state.consoleClient);
+    const consoleClientChanged = Boolean(state.consoleClient)
+      && canonicalJson(consoleSettingsPatch) !== snapshots.consoleClientPatch;
+    const desktopCaptureChanged = canonicalJson(state.desktopCaptureSettings) !== snapshots.desktopCaptureSettings;
+
+    if (
+      !editorChanged
+      && !avatarSpeechChanged
+      && !cameraChanged
+      && !environmentChanged
+      && !mcpChanged
+      && !agentSkillsChanged
+      && !consoleClientChanged
+      && !desktopCaptureChanged
+    ) {
+      if (closeAfterSave) {
+        closeSettings();
+      } else {
+        showNotice("変更はありません。");
+      }
       return;
+    }
+
+    if (cameraChanged) {
+      const duplicateCameraName = findDuplicateName(
+        (state.camera?.camera_sources || []).map((camera) => camera.display_name),
+      );
+      if (duplicateCameraName) {
+        showNotice(`カメラの表示名「${duplicateCameraName}」が重複しています。`, true);
+        return;
+      }
     }
     const selectedCameraName = arrayById(
       state.camera.camera_sources,
       "vision_source_id",
       state.selectedCameraId,
     )?.display_name.trim();
-    const duplicateMcpName = findDuplicateName(
-      (state.mcp?.mcp_servers || []).map((server) => server.mcp_server_id),
-    );
-    if (duplicateMcpName) {
-      showNotice(`MCP の名前「${duplicateMcpName}」が重複しています。`, true);
-      return;
+    if (mcpChanged) {
+      const duplicateMcpName = findDuplicateName(
+        (state.mcp?.mcp_servers || []).map((server) => server.mcp_server_id),
+      );
+      if (duplicateMcpName) {
+        showNotice(`MCP の名前「${duplicateMcpName}」が重複しています。`, true);
+        return;
+      }
     }
-    const duplicatePeriodicThoughtTopicId = findDuplicateName(
-      periodicThoughtTopics().map((item) => item.topic_id),
-    );
-    if (duplicatePeriodicThoughtTopicId) {
-      showNotice(`トピック名「${duplicatePeriodicThoughtTopicId}」が重複しています。`, true);
-      return;
+    if (editorChanged) {
+      const duplicatePeriodicThoughtTopicId = findDuplicateName(
+        periodicThoughtTopics().map((item) => item.topic_id),
+      );
+      if (duplicatePeriodicThoughtTopicId) {
+        showNotice(`トピック名「${duplicatePeriodicThoughtTopicId}」が重複しています。`, true);
+        return;
+      }
     }
-    const duplicateAgentSkillSourceId = findDuplicateName(
-      (state.agentSkills?.agent_skill_sources || []).map((source) => source.source_id),
-    );
-    if (duplicateAgentSkillSourceId) {
-      showNotice(`Agent Skill source ID「${duplicateAgentSkillSourceId}」が重複しています。`, true);
-      return;
+    if (agentSkillsChanged) {
+      const duplicateAgentSkillSourceId = findDuplicateName(
+        (state.agentSkills?.agent_skill_sources || []).map((source) => source.source_id),
+      );
+      if (duplicateAgentSkillSourceId) {
+        showNotice(`Agent Skill source ID「${duplicateAgentSkillSourceId}」が重複しています。`, true);
+        return;
+      }
     }
-    // 記憶実体の clone は editor-state 置換の前に専用 endpoint で確定する。
-    const pendingClones = (state.editor.memory_sets || []).filter((memory) => {
-      const meta = memoryDraftMeta(memory.memory_set_id);
-      return !meta.serverBacked && Boolean(meta.cloneSourceMemorySetId);
-    });
-    for (const memory of pendingClones) {
-      const meta = memoryDraftMeta(memory.memory_set_id);
-      await apiRequest("/ui/api/config/memory-sets/clone", {
-        method: "POST",
-        body: JSON.stringify({
-          source_memory_set_id: meta.cloneSourceMemorySetId,
-          memory_set_id: memory.memory_set_id,
-          display_name: memory.display_name,
-        }),
+    if (editorChanged) {
+      // 記憶実体の clone は editor-state 置換の前に専用 endpoint で確定する。
+      for (const memory of pendingClones) {
+        const meta = memoryDraftMeta(memory.memory_set_id);
+        await apiRequest("/ui/api/config/memory-sets/clone", {
+          method: "POST",
+          body: JSON.stringify({
+            source_memory_set_id: meta.cloneSourceMemorySetId,
+            memory_set_id: memory.memory_set_id,
+            display_name: memory.display_name,
+          }),
+        });
+      }
+      const editor = await apiRequest("/ui/api/config/editor-state", {
+        method: "PUT",
+        body: JSON.stringify(state.editor),
       });
+      state.editor = clone(editor);
+      resetMemoryDraftMeta(state.editor.memory_sets);
+      snapshots.editor = canonicalJson(state.editor);
     }
-    const editor = await apiRequest("/ui/api/config/editor-state", {
-      method: "PUT",
-      body: JSON.stringify(state.editor),
-    });
-    const avatarSpeech = await apiRequest("/ui/api/config/avatar-speech/editor-state", {
-      method: "PUT",
-      body: JSON.stringify(state.avatarSpeech),
-    });
-    const camera = await apiRequest("/ui/api/config/camera-sources/editor-state", {
-      method: "PUT",
-      body: JSON.stringify(state.camera),
-    });
-    const environment = await apiRequest("/ui/api/config/environment/editor-state", {
-      method: "PUT",
-      body: JSON.stringify(state.environment),
-    });
-    const mcp = await apiRequest("/ui/api/config/mcp-servers/editor-state", {
-      method: "PUT",
-      body: JSON.stringify(state.mcp),
-    });
-    const agentSkills = await apiRequest("/ui/api/config/agent-skill-sources/editor-state", {
-      method: "PUT",
-      body: JSON.stringify(clone(state.agentSkills)),
-    });
-    let consoleClient = state.consoleClient;
-    if (consoleClient) {
+    if (avatarSpeechChanged) {
+      const avatarSpeech = await apiRequest("/ui/api/config/avatar-speech/editor-state", {
+        method: "PUT",
+        body: JSON.stringify(state.avatarSpeech),
+      });
+      state.avatarSpeech = clone(avatarSpeech);
+      snapshots.avatarSpeech = canonicalJson(state.avatarSpeech);
+    }
+    if (cameraChanged) {
+      const camera = await apiRequest("/ui/api/config/camera-sources/editor-state", {
+        method: "PUT",
+        body: JSON.stringify(state.camera),
+      });
+      state.camera = clone(camera);
+      state.selectedCameraId = arrayById(camera.camera_sources, "display_name", selectedCameraName)?.vision_source_id || "";
+      snapshots.camera = canonicalJson(state.camera);
+    }
+    if (environmentChanged) {
+      const environment = await apiRequest("/ui/api/config/environment/editor-state", {
+        method: "PUT",
+        body: JSON.stringify(state.environment),
+      });
+      state.environment = clone(environment);
+      snapshots.environment = canonicalJson(state.environment);
+    }
+    if (mcpChanged) {
+      const mcp = await apiRequest("/ui/api/config/mcp-servers/editor-state", {
+        method: "PUT",
+        body: JSON.stringify(state.mcp),
+      });
+      state.mcp = clone(mcp);
+      snapshots.mcp = canonicalJson(state.mcp);
+    }
+    if (agentSkillsChanged) {
+      const agentSkills = await apiRequest("/ui/api/config/agent-skill-sources/editor-state", {
+        method: "PUT",
+        body: JSON.stringify(clone(state.agentSkills)),
+      });
+      state.agentSkills = clone(agentSkills);
+      state.agentSkillInspection = clone(await apiRequest("/ui/api/agent-skills"));
+      snapshots.agentSkills = canonicalJson(state.agentSkills);
+    }
+    if (consoleClientChanged && state.consoleClient) {
       // アバター複製で増やした VRM 表示設定を、音声設定保存後に端末設定へ反映する。
-      const consoleSettingsPatch = {
-        process: consoleClient.settings.process,
-        avatar_presentations: consoleClient.settings.avatar_presentations,
-      };
-      consoleClient = await apiRequest(
-        `/ui/api/config/console-clients/${encodeURIComponent(consoleClient.client_id)}`,
+      const consoleClient = await apiRequest(
+        `/ui/api/config/console-clients/${encodeURIComponent(state.consoleClient.client_id)}`,
         {
           method: "PATCH",
           body: JSON.stringify(consoleSettingsPatch),
         },
       );
+      state.consoleClient = clone(consoleClient);
+      snapshots.consoleClientPatch = canonicalJson(buildConsoleSettingsPatch(state.consoleClient));
     }
-    const desktopCaptureSettings = await apiRequest(
-      "/ui/api/config/desktop-capture",
-      {
-        method: "PUT",
-        body: JSON.stringify({ desktop_capture: state.desktopCaptureSettings }),
-      },
-    );
-    state.desktopCaptureSettings = clone(desktopCaptureSettings.desktop_capture);
-    state.editor = clone(editor);
-    state.avatarSpeech = clone(avatarSpeech);
-    state.camera = clone(camera);
-    state.selectedCameraId = arrayById(camera.camera_sources, "display_name", selectedCameraName)?.vision_source_id || "";
-    state.environment = clone(environment);
-    state.mcp = clone(mcp);
-    state.agentSkills = clone(agentSkills);
-    state.agentSkillInspection = clone(await apiRequest("/ui/api/agent-skills"));
-    state.consoleClient = consoleClient ? clone(consoleClient) : null;
-    resetMemoryDraftMeta(state.editor.memory_sets);
+    if (desktopCaptureChanged) {
+      const desktopCaptureSettings = await apiRequest(
+        "/ui/api/config/desktop-capture",
+        {
+          method: "PUT",
+          body: JSON.stringify({ desktop_capture: state.desktopCaptureSettings }),
+        },
+      );
+      state.desktopCaptureSettings = clone(desktopCaptureSettings.desktop_capture);
+      snapshots.desktopCaptureSettings = canonicalJson(state.desktopCaptureSettings);
+    }
+    state.savedSettingsSnapshots = snapshots;
     renderSettings();
     await loadStatus({ silent: true });
     await refreshDashboard({ silent: true });
