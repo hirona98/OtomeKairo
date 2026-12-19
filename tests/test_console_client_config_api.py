@@ -100,7 +100,7 @@ class ConsoleClientConfigApiTests(unittest.TestCase):
         self.assertEqual(view["zoom"], 100)
         view["avatar"].update(x=30, y=-30, z=15)
         view["camera"].update(x=-0.5, y=12, z=-15)
-        for background, zoom in (("living", 75), ("study", 105.5), ("terrace", 200)):
+        for background, zoom in (("living", 75), ("study", 105.5), ("terrace", 200), ("local", 100)):
             view.update(background=background, zoom=zoom)
             service.replace_console_client_editor_state("token", "console-first", first)
             saved = service.connect_console_client("token", "console-first")["settings"]
@@ -117,6 +117,7 @@ class ConsoleClientConfigApiTests(unittest.TestCase):
         view = display["elf_mn1"]
         for invalid in (
             None, {}, {**view, "background": "unknown"}, {**view, "other": True},
+            {**view, "background": "local", "local": {"path": "desk.glb"}},
             {**view, "zoom": 74}, {**view, "zoom": 201}, {**view, "zoom": float("nan")},
             {**view, "avatar": {"x": 1, "y": 2}}, {**view, "camera": None},
             {**view, "avatar": {**view["avatar"], "y": True}},

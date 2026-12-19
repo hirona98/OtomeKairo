@@ -182,7 +182,7 @@ class ServiceConfigValidationMixin:
 
         if not isinstance(settings, dict) or set(settings) != {"background", "avatar", "camera", "zoom"}:
             raise invalid("")
-        if settings["background"] not in ("none", "living", "study", "terrace"):
+        if settings["background"] not in ("none", "living", "study", "terrace", "local"):
             raise invalid(".background")
         zoom = settings["zoom"]
         if type(zoom) not in (int, float) or not 75 <= zoom <= 200:
