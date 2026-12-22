@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from otomekairo.http_server import OtomeKairoHttpServer
+from otomekairo.migrations.memory_db import migrate_memory_db_if_needed
 from otomekairo.service.app import OtomeKairoService
 from otomekairo.service.common import configure_debug_log_file, debug_log
 from otomekairo.tls import resolve_or_create_tls_files
@@ -173,6 +174,12 @@ def main() -> None:
     # サービス
     debug_log("Run", f"starting host={host} port={port} data_dir={root_dir}")
     debug_log("Run", f"tls cert={cert_path} key={key_path}")
+    migration_result = migrate_memory_db_if_needed(root_dir)
+    if migration_result["migrated"]:
+        debug_log(
+            "Run",
+            f"memory_db migrated from={migration_result['from_version']} to={migration_result['to_version']}",
+        )
     service = OtomeKairoService(root_dir=root_dir)
     try:
         server = OtomeKairoHttpServer((host, port), service, tls_context=context)
