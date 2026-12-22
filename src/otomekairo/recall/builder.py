@@ -51,6 +51,7 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
         recall_hint: dict[str, Any],
         current_person_ref: str | None,
         current_time: str | None = None,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # コンテキスト
         memory_set_id = state["selected_memory_set_id"]
@@ -254,6 +255,8 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
                 state["personas"][state["selected_persona_id"]],
                 role="recall_pack_selection",
             ),
+            current_time=current_time,
+            time_context=time_context,
         )
         sections = selection_result["sections"]
 
@@ -1127,40 +1130,37 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
 
         queried_records = [record for record in queried_records if record["cycle_id"] != cycle_id]
 
-        # 枠別選定
+        # 枠別選定（各枠で異ソース・異グループを優先しつつ、同一ソースしかない場合も枠の上限まで自枠の候補から確保する）
         selected_records: list[dict[str, Any]] = []
         seen: set[str] = set()
         used_groups: set[str] = set()
         used_sources: set[str] = set()
 
         query_target = min(2, limit)
-        self._append_visual_observation_records(
+        self._fill_visual_observation_slot(
             selected_records=selected_records,
             seen=seen,
             used_groups=used_groups,
             used_sources=used_sources,
             records=queried_records,
             target_count=query_target,
-            allow_same_source=False,
         )
         important_target = min(limit, len(selected_records) + 1)
-        self._append_visual_observation_records(
+        self._fill_visual_observation_slot(
             selected_records=selected_records,
             seen=seen,
             used_groups=used_groups,
             used_sources=used_sources,
             records=important_records,
             target_count=important_target,
-            allow_same_source=False,
         )
-        self._append_visual_observation_records(
+        self._fill_visual_observation_slot(
             selected_records=selected_records,
             seen=seen,
             used_groups=used_groups,
             used_sources=used_sources,
             records=recent_records,
             target_count=limit,
-            allow_same_source=False,
         )
 
         if len(selected_records) < limit:
@@ -1172,10 +1172,40 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
                 records=queried_records + important_records + recent_records,
                 target_count=limit,
                 allow_same_source=True,
+                allow_same_group=True,
             )
 
         # 結果
         return [self._to_visual_observation_item(record) for record in selected_records[:limit]]
+
+    def _fill_visual_observation_slot(
+        self,
+        *,
+        selected_records: list[dict[str, Any]],
+        seen: set[str],
+        used_groups: set[str],
+        used_sources: set[str],
+        records: list[dict[str, Any]],
+        target_count: int,
+    ) -> None:
+        # 1) 異ソース・異グループ優先 -> 2) 同一ソース可・異グループ優先 -> 3) 同枠内で残りを補充
+        for allow_same_source, allow_same_group in (
+            (False, False),
+            (True, False),
+            (True, True),
+        ):
+            if len(selected_records) >= target_count:
+                return
+            self._append_visual_observation_records(
+                selected_records=selected_records,
+                seen=seen,
+                used_groups=used_groups,
+                used_sources=used_sources,
+                records=records,
+                target_count=target_count,
+                allow_same_source=allow_same_source,
+                allow_same_group=allow_same_group,
+            )
 
     def _append_visual_observation_records(
         self,
@@ -1187,8 +1217,10 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
         records: list[dict[str, Any]],
         target_count: int,
         allow_same_source: bool,
+        allow_same_group: bool | None = None,
     ) -> None:
         # 代表を優先し、不足時だけ同一 source/group の重複を許す。
+        effective_allow_same_group = allow_same_source if allow_same_group is None else allow_same_group
         for record in records:
             if len(selected_records) >= target_count:
                 return
@@ -1197,7 +1229,7 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
                 continue
 
             duplicate_group_id = record.get("duplicate_group_id")
-            if isinstance(duplicate_group_id, str) and duplicate_group_id in used_groups and not allow_same_source:
+            if isinstance(duplicate_group_id, str) and duplicate_group_id in used_groups and not effective_allow_same_group:
                 continue
 
             source_key = self._visual_observation_source_key(record)

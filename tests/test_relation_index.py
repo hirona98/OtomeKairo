@@ -6,6 +6,7 @@ from pathlib import Path
 
 from otomekairo.service.app import OtomeKairoService
 from otomekairo.store.file_store import FileStore
+from otomekairo.store.schema import CURRENT_MEMORY_DB_VERSION
 
 
 NOW = "2026-07-20T12:00:00+09:00"
@@ -248,7 +249,7 @@ class RelationIndexTests(unittest.TestCase):
             with closing(sqlite3.connect(root_dir / "memory.db")) as conn, conn:
                 conn.execute("PRAGMA user_version = 16")
 
-            with self.assertRaisesRegex(RuntimeError, "Expected 19"):
+            with self.assertRaisesRegex(RuntimeError, f"Expected {CURRENT_MEMORY_DB_VERSION}"):
                 FileStore(root_dir)
 
     def test_relation_sync_failure_marks_job_failed_and_appends_audit_event(self) -> None:

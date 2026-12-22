@@ -236,7 +236,8 @@ class ServiceInputDecisionComparisonMixin:
             current_input=isolated_input,
             trigger_kind=kwargs["trigger_kind"],
             recent_turns=[],
-            time_context=kwargs["time_context"],
+            current_time=kwargs.get("current_time"),
+            time_context=self._self_activity_time_context(kwargs["time_context"]),
             affect_context=kwargs["affect_context"],
             drive_state_summary=kwargs["drive_state_summary"],
             foreground_world_state=self._self_activity_world_state(kwargs.get("foreground_world_state")),
@@ -270,6 +271,21 @@ class ServiceInputDecisionComparisonMixin:
             pre_send_check_feedback=kwargs.get("pre_send_check_feedback"),
             comparison_scope="self_activity",
         )
+
+    def _self_activity_time_context(
+        self,
+        time_context: dict[str, Any],
+    ) -> dict[str, Any]:
+        # 自身の活動の隔離比較では人物側の会話区間・観測日付を除外し、自分の稼働区間のみを残す。
+        temporal = time_context.get("temporal_context")
+        if not isinstance(temporal, dict):
+            return dict(time_context)
+        return {
+            **time_context,
+            "temporal_context": {
+                "recent_runtime_sessions": list(temporal.get("recent_runtime_sessions") or []),
+            },
+        }
 
     def _self_activity_world_state(
         self,
@@ -359,6 +375,7 @@ class ServiceInputDecisionComparisonMixin:
             current_input=isolated_input,
             trigger_kind=kwargs["trigger_kind"],
             recent_turns=kwargs["recent_turns"],
+            current_time=kwargs.get("current_time"),
             time_context=kwargs["time_context"],
             affect_context=kwargs["affect_context"],
             drive_state_summary=kwargs["drive_state_summary"],

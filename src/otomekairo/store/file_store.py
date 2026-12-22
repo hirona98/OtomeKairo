@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND
-from otomekairo.memory.utils import now_iso, stable_json
+from otomekairo.memory.utils import now_iso, parse_iso, stable_json
 from otomekairo.store.affect import StoreAffectMixin
 from otomekairo.store.activity import StoreActivityMixin
 from otomekairo.store.clone import StoreCloneMixin
@@ -19,6 +20,7 @@ from otomekairo.store.identifiers import StoreIdentifierMixin
 from otomekairo.store.memory_links import StoreMemoryLinksMixin
 from otomekairo.store.persons import StorePersonsMixin
 from otomekairo.store.relation_index import StoreRelationIndexMixin
+from otomekairo.store.runtime_sessions import StoreRuntimeSessionMixin
 from otomekairo.store.schema import MEMORY_DB_FILE_NAME, StoreSchemaMixin
 from otomekairo.store.vector import StoreVectorMixin
 from otomekairo.store.visual import StoreVisualMixin
@@ -29,6 +31,7 @@ from otomekairo.store.visual_vector import StoreVisualVectorMixin
 class SQLiteMemoryStore(
     StoreIdentifierMixin,
     StorePersonsMixin,
+    StoreRuntimeSessionMixin,
     StoreCycleMixin,
     StoreEventEvidenceMixin,
     StoreMemoryLinksMixin,
@@ -1086,6 +1089,105 @@ class SQLiteMemoryStore(
                 "created_at": row["created_at"],
             })
         return list(groups.values())
+
+    def list_recent_conversation_sessions(
+        self,
+        *,
+        memory_set_id: str,
+        before_iso: str,
+        gap_minutes: int,
+        interaction_ref: str | None = None,
+        person_ref: str | None = None,
+        limit: int = 5,
+    ) -> list[dict[str, Any]]:
+        # 対象会話・人物の発話履歴を隣接発話間隔（gap_minutes）で会話区間へ決定論的に集約する。
+        if limit <= 0:
+            return []
+        if gap_minutes <= 0:
+            raise ValueError("gap_minutes must be a positive integer.")
+        before_dt = parse_iso(before_iso)
+        gap_threshold = timedelta(minutes=gap_minutes)
+
+        clauses = [
+            "memory_set_id = ?",
+            "kind IN ('conversation_input', 'speech')",
+            "text IS NOT NULL",
+        ]
+        params: list[Any] = [memory_set_id]
+        normalized_interaction = interaction_ref.strip() if isinstance(interaction_ref, str) else ""
+        normalized_person = person_ref.strip() if isinstance(person_ref, str) else ""
+        if normalized_interaction:
+            clauses.append("interaction_ref = ?")
+            params.append(normalized_interaction)
+        elif normalized_person:
+            clauses.append(
+                "(speaker_ref = ? OR EXISTS (SELECT 1 FROM json_each(participant_refs_json) WHERE value = ?))"
+            )
+            params.extend([normalized_person, normalized_person])
+
+        query = f"""
+            SELECT created_at
+            FROM events
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at DESC, rowid DESC
+        """
+        sessions: list[dict[str, Any]] = []
+        current_session: dict[str, Any] | None = None
+        prev_dt = None
+        with self._memory_db_read() as conn:
+            for row in conn.execute(query, params):
+                created_at = row["created_at"]
+                row_dt = parse_iso(created_at)
+                if row_dt >= before_dt:
+                    continue
+                if current_session is None:
+                    current_session = {
+                        "started_at": created_at,
+                        "last_turn_at": created_at,
+                        "turn_count": 1,
+                    }
+                    prev_dt = row_dt
+                    continue
+                assert prev_dt is not None
+                if prev_dt - row_dt > gap_threshold:
+                    sessions.append(current_session)
+                    if len(sessions) >= limit:
+                        current_session = None
+                        break
+                    current_session = {
+                        "started_at": created_at,
+                        "last_turn_at": created_at,
+                        "turn_count": 1,
+                    }
+                else:
+                    current_session["started_at"] = created_at
+                    current_session["turn_count"] += 1
+                prev_dt = row_dt
+        if current_session is not None and len(sessions) < limit:
+            sessions.append(current_session)
+        return sessions
+
+    def list_recent_observation_dates(
+        self,
+        *,
+        memory_set_id: str,
+        limit: int = 7,
+    ) -> list[str]:
+        if limit <= 0:
+            return []
+        with self._memory_db_read() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT substr(observed_at, 1, 10) AS local_date
+                FROM visual_observation_records
+                WHERE memory_set_id = ?
+                  AND retention_status != 'excluded'
+                ORDER BY local_date DESC
+                LIMIT ?
+                """,
+                (memory_set_id, limit),
+            ).fetchall()
+        return [str(row["local_date"]) for row in rows if row["local_date"]]
 
     def load_conversation_history(
         self,

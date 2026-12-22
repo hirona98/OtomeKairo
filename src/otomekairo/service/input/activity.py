@@ -556,29 +556,17 @@ class ServiceInputActivityMixin:
         return payload or None
 
     def _activity_age_label(self, updated_at: str, *, current_time: str) -> str:
-        seconds = max(0, int((self._parse_iso(current_time) - self._parse_iso(updated_at)).total_seconds()))
-        if seconds < 90:
-            return "直前"
-        minutes = seconds // 60
-        if minutes < 60:
-            return f"{minutes}分前"
-        return f"{minutes // 60}時間前"
+        from otomekairo.memory.utils import format_relative_age_label
+
+        return format_relative_age_label(updated_at, current_time)
 
     def _activity_duration_label(self, started_at: str, ended_at: str) -> str | None:
+        from otomekairo.memory.utils import format_elapsed_duration_ja
+
         try:
-            seconds = max(0, int((self._parse_iso(ended_at) - self._parse_iso(started_at)).total_seconds()))
+            return format_elapsed_duration_ja(started_at, ended_at)
         except ValueError:
             return None
-        if seconds < 90:
-            return "1分未満"
-        minutes = seconds // 60
-        if minutes < 60:
-            return f"{minutes}分間"
-        hours = minutes // 60
-        if hours < 24:
-            return f"約{hours}時間"
-        days = hours // 24
-        return f"約{days}日"
 
     def _summarize_activity_source_pack(self, source_pack: dict[str, Any]) -> dict[str, Any]:
         summary = {

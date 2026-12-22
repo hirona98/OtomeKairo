@@ -183,20 +183,17 @@ def main() -> None:
             print(message, file=sys.stderr)
             raise SystemExit(2) from None
         raise
-    # スケジューラー開始
-    service.start_background_memory_postprocess_worker()
-    service.start_background_visual_daily_worker()
-    service.start_background_autonomous_run_scheduler()
-    service.start_background_thinking_scheduler()
-    debug_log("Run", "background workers started")
 
     # 起動処理
     shutdown_started = threading.Event()
     serve_started = threading.Event()
+    shutdown_reason: str | None = None
 
     def _trigger_shutdown(reason: str) -> None:
+        nonlocal shutdown_reason
         if shutdown_started.is_set():
             return
+        shutdown_reason = reason
         shutdown_started.set()
         debug_log("Run", f"shutdown requested by {reason}")
 
@@ -222,14 +219,24 @@ def main() -> None:
         for sig in handled_signals
     }
 
-    debug_log("Run", f"listening https://{host}:{port}")
-    if sys.stdout is not None:
-        ui_url = f"https://{_display_url_host(host)}:{port}/ui/"
-        print(
-            f"OtomeKairo listening on https://{host}:{port} | Web UI: {ui_url} | Data: {root_dir} (Ctrl+C to stop)",
-            flush=True,
-        )
     try:
+        # 稼働セッション開始（bind 成功後にのみ開始し、重複起動失敗で既存セッションを壊さない）
+        service.begin_runtime_session()
+
+        # スケジューラー開始
+        service.start_background_memory_postprocess_worker()
+        service.start_background_visual_daily_worker()
+        service.start_background_autonomous_run_scheduler()
+        service.start_background_thinking_scheduler()
+        debug_log("Run", "background workers started")
+
+        debug_log("Run", f"listening https://{host}:{port}")
+        if sys.stdout is not None:
+            ui_url = f"https://{_display_url_host(host)}:{port}/ui/"
+            print(
+                f"OtomeKairo listening on https://{host}:{port} | Web UI: {ui_url} | Data: {root_dir} (Ctrl+C to stop)",
+                flush=True,
+            )
         if shutdown_on_stdin_eof:
             _start_stdin_eof_shutdown_watcher(lambda: _trigger_shutdown("stdin_eof"))
         # ループ
@@ -237,7 +244,13 @@ def main() -> None:
             serve_started.set()
             server.serve_forever()
     except KeyboardInterrupt:
+        if shutdown_reason is None:
+            shutdown_reason = "keyboard_interrupt"
         debug_log("Run", "shutdown requested by keyboard interrupt")
+    except Exception:
+        if shutdown_reason is None:
+            shutdown_reason = "error"
+        raise
     finally:
         for sig, previous_handler in previous_handlers.items():
             signal.signal(sig, previous_handler)
@@ -252,6 +265,7 @@ def main() -> None:
         service.stop_background_visual_daily_worker()
         service.stop_background_memory_postprocess_worker()
         server.server_close()
+        service.end_runtime_session(reason=shutdown_reason or "normal")
         debug_log("Run", "shutdown complete")
 
 

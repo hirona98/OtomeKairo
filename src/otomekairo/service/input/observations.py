@@ -55,8 +55,16 @@ class ServiceInputObservationsMixin:
     def _interpret_observation_inputs(self, *, state: dict[str, Any], acquisition: ObservationAcquisition,
                                       current_input: Any, recent_turns: list[dict[str, Any]],
                                       client_context: dict[str, Any], cycle_id: str | None,
-                                      include_environment: bool = True) -> tuple[ObservationContext, dict[str, Any]]:
+                                      include_environment: bool = True,
+                                      time_context: dict[str, Any] | None = None) -> tuple[ObservationContext, dict[str, Any]]:
         current_time = self._now_iso()
+        if time_context is None:
+            time_context = self._build_cycle_time_context(
+                state=state,
+                current_time=current_time,
+                current_input=current_input,
+                include_person_context=include_environment,
+            )
         sensor_observations, sensor_reports = self._environment_runtime.snapshot(current_time, expected_config=state["environment_settings"])
         context = acquisition.freeze(snapshot_at=current_time, sensor_observations=sensor_observations, sensor_reports=sensor_reports)
         if not include_environment:
@@ -89,7 +97,7 @@ class ServiceInputObservationsMixin:
             persona_context=self._build_selected_persona_context(state=state, role="input_interpretation"),
             input_text=current_input.text, current_input=current_input,
             recent_turns=self._recall_hint_recent_turns(recent_turns), current_time=current_time,
-            observations=context, activity_context=None,
+            observations=context, activity_context=None, time_context=time_context,
         )
         context = acquisition.apply(context, result["observation_interpretations"])
         values = {item["observation_ref"]: item for item in result["observation_interpretations"]}

@@ -88,6 +88,11 @@ LLM に渡すのは raw DB row 群ではなく、候補群を request-local ref 
 
 ```json
 {
+  "time_context": {
+    "current_time_text": "現在時刻: 2026年4月25日 土曜日 9時00分00秒 / 生活タイムゾーン: 日本時間",
+    "weekday": "saturday",
+    "part_of_day": "morning"
+  },
   "augmented_query_text": "この前の続きだけど、どう進める？",
   "current_person_ref": "person:external-123",
   "recall_hint": {
@@ -182,6 +187,7 @@ LLM に渡すのは raw DB row 群ではなく、候補群を request-local ref 
 
 入力の原則は次である。
 
+- `time_context` を渡し、各記憶・episode 候補には現在時刻基準の相対経過ラベル（`age_label`）を添える。表現の正本は [../runtime/時刻モデル.md](../runtime/時刻モデル.md) とする
 - `candidate_ref` と `conflict_ref` は request-local な参照であり、永続 ID をそのまま渡さない
 - 候補は section ごとに分けて渡す
 - section 名は canonical なものだけを使う
@@ -250,6 +256,7 @@ system prompt では、少なくとも次を明示する。
 - `primary_recall_focus` を主軸にし、`secondary_recall_focuses` は軽い補助に留める
 - `risk_flags` があるときは、広く拾うより断定を抑える
 - `association` 候補は使えても、構造候補より無条件に優先しない
+- `source_pack.time_context` と各候補の時期（`formed_at` / `age_label`）を現在時刻と照合し、問いが指す時期に合う記憶候補を選ぶ
 - `primary_recall_focus=commitment` では open loop や active commitment を重く見やすくする
 - `primary_recall_focus=episodic` や `time_reference=past` では `episodic_evidence` を前へ置きやすくする
 - `conflicts.summary_text` では、何が競合しているかを短く説明する

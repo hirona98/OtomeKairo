@@ -371,6 +371,7 @@ class ServiceInputTracePersistMixin:
             cycle_summary=cycle_summary,
             cycle_trace=cycle_trace,
         )
+        self.touch_runtime_session()
         self._register_interaction_participants(
             memory_set_id=memory_set_id,
             interaction_context=interaction_context,
@@ -518,6 +519,7 @@ class ServiceInputTracePersistMixin:
             cycle_summary=cycle_summary,
             cycle_trace=cycle_trace,
         )
+        self.touch_runtime_session()
         self._register_interaction_participants(
             memory_set_id=memory_set_id,
             interaction_context=interaction_context,

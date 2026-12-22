@@ -35,7 +35,13 @@ from otomekairo.llm.contracts import (
     required_decision_targets,
 )
 from otomekairo.memory.event_references import event_reference_context
-from otomekairo.memory.utils import MEMORY_OBJECT_REF_PREFIXES, llm_local_time_text, localize_timestamp_fields, memory_claim_context
+from otomekairo.memory.utils import (
+    MEMORY_OBJECT_REF_PREFIXES,
+    format_relative_age_label,
+    llm_local_time_text,
+    localize_timestamp_fields,
+    memory_claim_context,
+)
 from otomekairo.recall.event_evidence import EVENT_EVIDENCE_MODEL_KEYS
 from otomekairo.world_state.models import WorldStateSourcePack
 
@@ -115,7 +121,8 @@ def _visual_evidence_time_instruction() -> str:
         "fresh_source=wake_observation は、この判断前に成功した一次観測です。source と request_id を対応付けて扱います。"
         "WorkspaceContext の source=fresh_visual_observations の候補は取得済み観測の内容、capability 候補は今後利用できる手段です。"
         "取得済み観測を根拠に選ぶことと、同じカメラを再取得する能力を見送ることを分けます。"
-        "RecallPack の visual_observations と visual_daily_digests は、それぞれの記録時点の過去資料です。"
+        "RecallPack の visual_observations と visual_daily_digests は、過去の定期思考や会話時に保存された視覚観測と日次まとめです。"
+        "記録がある日付に見ていた内容と、未稼働などで記録がない期間を分けて述べます。"
         "想起内で最も新しい記録も、この回の成功した観測とは時点が異なります。"
         "現在の映像を説明・照合する場合は現在の一次観測を根拠にし、過去資料は過去の比較や経緯として使う場合にだけ、その役割を明示して参照します。"
         "今回と過去の詳細説明にある特徴・出所・時刻を比較し、同じ対象を以前見た根拠があるか、似ているだけか、判断できないかを確かめて表現します。"
@@ -304,6 +311,8 @@ def _memory_processing_boundary_instruction() -> str:
 def _memory_evidence_time_instruction() -> str:
     return (
         "answer_contract は想起前に決めた検索対象と根拠の種類です。根拠の有無は、想起後の recall_pack と evidence_pack に照らして判断します。"
+        "time_context.temporal_context の recent_runtime_sessions（自分の稼働区間と空白）、recent_conversation_sessions（対象との会話区間と空白）、recent_observation_dates（視覚観測記録のある日付）を、時間経過・未稼働の空白・前回会話の時期・記録の有無の一次根拠として現在時刻と照合します。"
+        "recent_runtime_sessions で status=interrupted の区間は正常終了時刻が未記録であり、last_seen_time_text を最後に稼働を確認した時刻として扱います。\n"
         "evidence_pack.answer_contract.contract=exact_boundary の境界日時は evidence_pack.boundary_at です。"
         "これは対象範囲で最初または最新の会話が起きた日時です。event.text と episode.summary は、その会話の中で話された内容です。"
         "本文中で『前回は昨日』と述べた記録も、その本文を話した日時は boundary_at に従って答えます。\n"
@@ -412,6 +421,7 @@ def build_input_interpretation_messages(
     observations: ObservationContext | None,
     activity_context: dict[str, Any] | None = None,
     include_world_state_reports: bool = False,
+    time_context: dict[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     messages = [
         {
@@ -426,6 +436,7 @@ def build_input_interpretation_messages(
                 current_time=current_time,
                 current_visual_observations=[],
                 activity_context=activity_context,
+                time_context=time_context,
             ),
         },
         {
@@ -496,6 +507,7 @@ def build_decision_messages(
                 activity_alignment_feedback=context.activity_alignment_feedback,
                 comparison_scope=context.comparison_scope,
                 required_targets=required_targets,
+                current_time=context.current_time,
             ),
         },
         {
@@ -1299,12 +1311,15 @@ def _build_input_interpretation_context_prompt(
     current_time: str,
     current_visual_observations: list[dict[str, Any]],
     activity_context: dict[str, Any] | None,
+    time_context: dict[str, Any] | None = None,
 ) -> str:
-    payload = {
+    payload: dict[str, Any] = {
         "persona_context": persona_context.to_prompt_payload(),
         "current_time_text": llm_local_time_text(current_time),
         "recent_turns": recent_turns,
     }
+    if isinstance(time_context, dict) and time_context:
+        payload["time_context"] = time_context
     if current_visual_observations:
         payload["current_visual_observations"] = current_visual_observations
     if activity_context:
@@ -1700,6 +1715,7 @@ def _build_decision_context_prompt(
     recent_interactions: list[dict[str, Any]] | None = None,
     required_targets: tuple[str, ...] | None = None,
     self_profile_context: dict[str, Any] | None = None,
+    current_time: str | None = None,
 ) -> str:
     persona_payload = persona_context.to_prompt_payload()
     if comparison_scope == "self_activity":
@@ -1728,6 +1744,7 @@ def _build_decision_context_prompt(
             reference_context,
             recall_pack,
             self_profile_context=self_profile_context,
+            current_time=current_time,
         ),
         "recall_hint": recall_hint,
     }
@@ -2192,6 +2209,7 @@ def _build_recall_pack_selection_system_prompt() -> str:
         "経緯や変化の順序を尋ねる問いでは、最初の報告、訂正、中間の変化、最後の状態を支える候補を組にして選びます。"
         "現在の値や後の報告に含まれる過去の値だけで途中の出来事を代替せず、その出来事の時点と本人報告を残します。\n"
         "primary_recall_focus=commitment では open loop や active commitment を重く見やすくし、primary_recall_focus=episodic や time_reference=past では episodic_evidence を前へ置きやすくしてください。\n"
+        "source pack に time_context がある場合は、現在時刻と時間軸（temporal_context）に各候補の時期（formed_at / last_confirmed_at / age_label）を照合し、問いが指す時期や空白の前後に対応する候補を選んでください。\n"
         "比較不能なら候補を広く並べるより、少なく選んでください。"
     )
 
@@ -2595,11 +2613,16 @@ def _build_internal_context_payload(
     recall_pack: dict[str, Any],
     *,
     self_profile_context: dict[str, Any] | None = None,
+    current_time: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "time_context": time_context,
         "affect_context": affect_context,
-        "recall_pack": _compact_recall_pack(recall_pack, activity_context=activity_context),
+        "recall_pack": _compact_recall_pack(
+            recall_pack,
+            activity_context=activity_context,
+            current_time=current_time,
+        ),
         "current_autonomous_run_count": len(autonomous_run_summaries or []),
     }
     if drive_state_summary:
@@ -2690,18 +2713,21 @@ def _compact_default_mode_context(default_mode_context: dict[str, Any]) -> dict[
 
 
 def _compact_recall_pack(
-    recall_pack: dict[str, Any], *, activity_context: dict[str, Any] | None = None,
+    recall_pack: dict[str, Any],
+    *,
+    activity_context: dict[str, Any] | None = None,
+    current_time: str | None = None,
 ) -> dict[str, Any]:
     compact = {
-        "self_model": [_compact_memory_context_item(item) for item in recall_pack.get("self_model", [])],
-        "person_model": [_compact_memory_context_item(item) for item in recall_pack.get("person_model", [])],
-        "relationship_model": [_compact_memory_context_item(item) for item in recall_pack.get("relationship_model", [])],
-        "active_topics": [_compact_topic_context_item(item) for item in recall_pack.get("active_topics", [])],
-        "active_commitments": [_compact_memory_context_item(item) for item in recall_pack.get("active_commitments", [])],
-        "episodic_evidence": [_compact_episode_context_item(item) for item in recall_pack.get("episodic_evidence", [])],
-        "event_evidence": [_compact_event_evidence_item(item) for item in recall_pack.get("event_evidence", [])],
+        "self_model": [_compact_memory_context_item(item, current_time=current_time) for item in recall_pack.get("self_model", [])],
+        "person_model": [_compact_memory_context_item(item, current_time=current_time) for item in recall_pack.get("person_model", [])],
+        "relationship_model": [_compact_memory_context_item(item, current_time=current_time) for item in recall_pack.get("relationship_model", [])],
+        "active_topics": [_compact_topic_context_item(item, current_time=current_time) for item in recall_pack.get("active_topics", [])],
+        "active_commitments": [_compact_memory_context_item(item, current_time=current_time) for item in recall_pack.get("active_commitments", [])],
+        "episodic_evidence": [_compact_episode_context_item(item, current_time=current_time) for item in recall_pack.get("episodic_evidence", [])],
+        "event_evidence": [_compact_event_evidence_item(item, current_time=current_time) for item in recall_pack.get("event_evidence", [])],
         "visual_observations": [
-            _compact_visual_observation_item(item)
+            _compact_visual_observation_item(item, current_time=current_time)
             for item in recall_pack.get("visual_observations", [])
         ],
         "visual_daily_digests": [
@@ -2745,8 +2771,16 @@ def _compact_answer_contract(contract: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in contract.items() if key != "reason_codes"}
 
 
-def _compact_memory_context_item(item: dict[str, Any]) -> dict[str, Any]:
+def _compact_memory_context_item(
+    item: dict[str, Any],
+    *,
+    current_time: str | None = None,
+) -> dict[str, Any]:
     payload = memory_claim_context(item)
+    if isinstance(current_time, str) and current_time.strip():
+        ref_time = item.get("last_confirmed_at") or item.get("formed_at")
+        if isinstance(ref_time, str) and ref_time.strip():
+            payload["age_label"] = format_relative_age_label(ref_time, current_time)
     if item.get("retrieval_lane") is not None:
         payload["retrieval_lane"] = item["retrieval_lane"]
     if isinstance(item.get("memory_link_summary"), dict):
@@ -2754,13 +2788,21 @@ def _compact_memory_context_item(item: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def _compact_topic_context_item(item: dict[str, Any]) -> dict[str, Any]:
+def _compact_topic_context_item(
+    item: dict[str, Any],
+    *,
+    current_time: str | None = None,
+) -> dict[str, Any]:
     if item.get("source_kind") == "episode":
-        return _compact_episode_context_item(item)
-    return _compact_memory_context_item(item)
+        return _compact_episode_context_item(item, current_time=current_time)
+    return _compact_memory_context_item(item, current_time=current_time)
 
 
-def _compact_episode_context_item(item: dict[str, Any]) -> dict[str, Any]:
+def _compact_episode_context_item(
+    item: dict[str, Any],
+    *,
+    current_time: str | None = None,
+) -> dict[str, Any]:
     payload = {
         "primary_scope_type": item["primary_scope_type"],
         "primary_scope_key": item["primary_scope_key"],
@@ -2770,6 +2812,8 @@ def _compact_episode_context_item(item: dict[str, Any]) -> dict[str, Any]:
     }
     if item.get("formed_at") is not None:
         payload["formed_at"] = item["formed_at"]
+        if isinstance(current_time, str) and current_time.strip() and isinstance(item["formed_at"], str) and item["formed_at"].strip():
+            payload["age_label"] = format_relative_age_label(item["formed_at"], current_time)
     if item.get("outcome_text") is not None:
         payload["outcome_text"] = item["outcome_text"]
     if item.get("retrieval_lane") is not None:
@@ -2784,16 +2828,39 @@ def _compact_conflict_context_item(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _compact_event_evidence_item(item: dict[str, Any]) -> dict[str, Any]:
-    return {key: item[key] for key in EVENT_EVIDENCE_MODEL_KEYS if key in item}
+def _compact_event_evidence_item(
+    item: dict[str, Any],
+    *,
+    current_time: str | None = None,
+) -> dict[str, Any]:
+    payload = {key: item[key] for key in EVENT_EVIDENCE_MODEL_KEYS if key in item}
+    if (
+        isinstance(current_time, str)
+        and current_time.strip()
+        and isinstance(item.get("created_at"), str)
+        and item["created_at"].strip()
+    ):
+        payload["age_label"] = format_relative_age_label(item["created_at"], current_time)
+    return payload
 
 
-def _compact_visual_observation_item(item: dict[str, Any]) -> dict[str, Any]:
+def _compact_visual_observation_item(
+    item: dict[str, Any],
+    *,
+    current_time: str | None = None,
+) -> dict[str, Any]:
     payload = {
         "observed_at": item["observed_at"],
         "image_input_kind": item["image_input_kind"],
         "detailed_summary_text": item["detailed_summary_text"],
     }
+    if (
+        isinstance(current_time, str)
+        and current_time.strip()
+        and isinstance(item.get("observed_at"), str)
+        and item["observed_at"].strip()
+    ):
+        payload["age_label"] = format_relative_age_label(item["observed_at"], current_time)
     for key in ("vision_source_id", "source_label", "source_owner", "confidence_hint"):
         value = item.get(key)
         if value is not None:

@@ -118,6 +118,7 @@ class ServiceInputPipelineMixin:
         workspace_context: dict[str, Any] | None,
         model_config: dict[str, Any],
         cycle_label: str,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         orientation_context = self._build_agent_skill_orientation_context(
             trigger_kind=trigger_kind,
@@ -137,6 +138,11 @@ class ServiceInputPipelineMixin:
             is_api_request=current_input.is_api_request,
         ):
             isolated_input = self._self_activity_current_input(current_input, workspace_context)
+            isolated_time_context = (
+                self._self_activity_time_context(time_context)
+                if isinstance(time_context, dict)
+                else None
+            )
             isolated_recall = self._build_pipeline_recall_inputs(
                 state=state,
                 cycle_id=cycle_id,
@@ -154,6 +160,7 @@ class ServiceInputPipelineMixin:
                 ),
                 client_context={},
                 cycle_label=f"{cycle_label} self_activity",
+                time_context=isolated_time_context,
             )
             isolated_skills = self._build_agent_skill_context(
                 model_config=model_config,
@@ -239,6 +246,11 @@ class ServiceInputPipelineMixin:
         )
         if trigger_kind == "capability_result" and current_input.sender_kind == "person":
             input_text = current_input.text
+        time_context = self._build_cycle_time_context(
+            state=state,
+            current_time=started_at,
+            current_input=current_input,
+        )
         pipeline_assistant_message_target_client_id = self._pipeline_assistant_message_target_client_id(
             current_input=current_input,
             client_context=current_client_context,
@@ -248,6 +260,7 @@ class ServiceInputPipelineMixin:
             observations, input_interpretation = self._interpret_observation_inputs(
                 state=state, acquisition=acquisition, current_input=current_input, recent_turns=recent_turns,
                 client_context=current_client_context, cycle_id=cycle_id,
+                time_context=time_context,
             )
         current_visual_observations = self._build_current_visual_observations(
             trigger_kind=trigger_kind, observation_summary=observation_summary,
@@ -301,6 +314,7 @@ class ServiceInputPipelineMixin:
                     persona_context=recall_persona_context,
                     client_context=current_client_context,
                     cycle_label=cycle_label,
+                    time_context=time_context,
                 )
                 try:
                     recall_inputs = recall_future.result()
@@ -326,6 +340,7 @@ class ServiceInputPipelineMixin:
                 persona_context=recall_persona_context,
                 client_context=current_client_context,
                 cycle_label=cycle_label,
+                time_context=time_context,
             )
         recall_hint = recall_inputs["recall_hint"]
         recall_pack = recall_inputs["recall_pack"]
@@ -355,6 +370,7 @@ class ServiceInputPipelineMixin:
             recall_pack=recall_pack,
             cycle_label=cycle_label,
             model_config=selected_preset,
+            time_context=time_context,
         )
 
         disclosure_context = self._build_disclosure_context(
@@ -372,6 +388,7 @@ class ServiceInputPipelineMixin:
             current_input=current_input,
             trigger_kind=trigger_kind,
             recent_turns=recent_turns,
+            current_time=started_at,
             time_context=pipeline_contexts["time_context"],
             affect_context=pipeline_contexts["affect_context"],
             drive_state_summary=pipeline_contexts["drive_state_summary"],
@@ -449,6 +466,7 @@ class ServiceInputPipelineMixin:
                 current_input=current_input,
                 trigger_kind=trigger_kind,
                 recent_turns=recent_turns,
+                current_time=started_at,
                 time_context=pipeline_contexts["time_context"],
                 affect_context=pipeline_contexts["affect_context"],
                 drive_state_summary=pipeline_contexts["drive_state_summary"],
@@ -808,6 +826,7 @@ class ServiceInputPipelineMixin:
         persona_context: Any,
         client_context: dict[str, Any],
         cycle_label: str,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # 入口解釈
         recall_hint_recent_turns = self._recall_hint_recent_turns(recent_turns)
@@ -821,6 +840,7 @@ class ServiceInputPipelineMixin:
                 current_time=started_at,
                 observations=None,
                 activity_context=activity_context,
+                time_context=time_context,
             )
         recall_hint = input_interpretation["recall_hint"]
         answer_contract = input_interpretation["answer_contract"]
@@ -848,6 +868,7 @@ class ServiceInputPipelineMixin:
                 else None
             ),
             current_time=started_at,
+            time_context=time_context,
         )
         # 回答根拠解決
         evidence_resolution = self.evidence.build_evidence_resolution(
@@ -943,9 +964,15 @@ class ServiceInputPipelineMixin:
         model_config: dict[str, Any],
         precomputed_states: tuple | None = None,
         recent_interactions: list[dict[str, Any]] | None = None,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # 内部コンテキスト
-        time_context = self._build_time_context(current_time=started_at)
+        if time_context is None:
+            time_context = self._build_cycle_time_context(
+                state=state,
+                current_time=started_at,
+                current_input=current_input,
+            )
         affect_context = self._build_affect_context(
             state=state,
             recall_hint=recall_hint,
@@ -1105,6 +1132,7 @@ class ServiceInputPipelineMixin:
             workspace_context={"workspace_candidates": workspace_candidate_pool},
             model_config=model_config,
             cycle_label=cycle_label,
+            time_context=time_context,
         )
         return {
             "time_context": time_context,
@@ -2365,6 +2393,7 @@ class ServiceInputPipelineMixin:
         configured_activity_topics: list[dict[str, Any]] | None = None,
         disclosure_context: dict[str, Any] | None = None,
         self_profile_context: dict[str, Any] | None = None,
+        current_time: str | None = None,
     ) -> dict[str, Any]:
         # decision生成
         if self._should_compare_self_activity_separately(
@@ -2382,6 +2411,7 @@ class ServiceInputPipelineMixin:
                 current_input=current_input,
                 trigger_kind=trigger_kind,
                 recent_turns=recent_turns,
+                current_time=current_time,
                 time_context=time_context,
                 affect_context=affect_context,
                 drive_state_summary=drive_state_summary,
@@ -2423,6 +2453,7 @@ class ServiceInputPipelineMixin:
             current_input=current_input,
             trigger_kind=trigger_kind,
             recent_turns=recent_turns,
+            current_time=current_time,
             time_context=time_context,
             affect_context=affect_context,
             drive_state_summary=drive_state_summary,
@@ -2752,6 +2783,7 @@ class ServiceInputPipelineMixin:
         configured_activity_topics: list[dict[str, Any]] | None = None,
         disclosure_context: dict[str, Any] | None = None,
         self_profile_context: dict[str, Any] | None = None,
+        current_time: str | None = None,
     ) -> DecisionContext:
         return DecisionContext(
             observations=observations,
@@ -2786,4 +2818,5 @@ class ServiceInputPipelineMixin:
             reference_context=reference_context,
             pre_send_check_feedback=pre_send_check_feedback,
             comparison_scope=comparison_scope,
+            current_time=current_time,
         )
