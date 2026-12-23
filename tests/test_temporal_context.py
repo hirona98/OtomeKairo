@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -575,7 +576,8 @@ def test_age_and_date_formatters_handle_days_and_activity_compatibility() -> Non
     assert llm_local_date_label("2026-12-22", current_time=now) == "2026年12月22日（今日）"
     assert llm_local_date_label("2026-12-21", current_time=now) == "2026年12月21日（昨日）"
     assert llm_local_date_label("2026-12-10", current_time=now) == "2026年12月10日（12日前）"
-    assert llm_local_datetime_label("2026-12-10T21:31:22+09:00") == "2026年12月10日 木曜日 21時31分22秒"
+    local = datetime(2026, 12, 10, 21, 31, 22).astimezone().isoformat()
+    assert llm_local_datetime_label(local) == "2026年12月10日 木曜日 21時31分22秒"
 
     activity_mixin = ServiceInputActivityMixin()
     assert activity_mixin._activity_age_label("2026-12-10T20:51:00+09:00", current_time=now) == "12日前"
@@ -758,20 +760,22 @@ def test_self_activity_skips_visual_index_search_recent_records_and_digests(tmp_
 
 
 def test_calendar_day_difference_and_elapsed_duration_are_independent():
-    previous = "2026-12-10T23:51:00+09:00"
-    now = "2026-12-12T00:01:00+09:00"
+    previous = datetime(2026, 12, 10, 23, 51).astimezone().isoformat()
+    clock = datetime(2026, 12, 12, 0, 1).astimezone()
+    now = clock.isoformat()
     assert format_relative_age_label(previous, now) == "2日前"
     assert format_elapsed_duration_ja(previous, now) == "約1日"
-    assert format_elapsed_duration_ja("2026-12-12T00:00:00+09:00", now) == "1分間"
-    assert format_elapsed_duration_ja("2026-12-12T00:00:01+09:00", now) == "1分未満"
+    assert format_elapsed_duration_ja((clock - timedelta(seconds=60)).isoformat(), now) == "1分間"
+    assert format_elapsed_duration_ja((clock - timedelta(seconds=59)).isoformat(), now) == "1分未満"
 
 
 def test_interpretation_keeps_cycle_clock_across_midnight(tmp_path):
     service = OtomeKairoService(tmp_path)
     state = service.store.read_state()
     state["model_presets"][state["selected_model_preset_id"]]["model"] = "mock-test"
-    started = "2026-12-22T23:59:59+09:00"
-    observed = "2026-12-23T00:00:01+09:00"
+    clock = datetime(2026, 12, 22, 23, 59, 59).astimezone()
+    started = clock.isoformat()
+    observed = (clock + timedelta(seconds=2)).isoformat()
     current = CurrentInput("system", None, "wake", (), None, "確認。")
     tc = service._build_cycle_time_context(state=state, current_time=started, current_input=current)
     acquisition = service._new_observation_acquisition(state)
