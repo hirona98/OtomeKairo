@@ -93,6 +93,9 @@ class DummyImmediateWakePipeline(ServiceInputWakePipelineMixin):
     def _build_current_input(self, **kwargs):
         return kwargs
 
+    def _build_cycle_time_context(self, **kwargs):
+        return {}
+
     def _interpret_observation_inputs(self, **kwargs):
         return None, {"recall_hint": {}}
 

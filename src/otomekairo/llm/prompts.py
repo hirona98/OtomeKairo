@@ -1230,7 +1230,7 @@ def _build_input_interpretation_system_prompt(*, include_world_state_reports: bo
         ),
         (
             "入力境界",
-            "internal context message には current_time_text、recent_turns、周辺環境と入力資料、activity_context などの内部補助文脈だけが入ります。\n"
+            "internal context message には time_context、recent_turns、周辺環境と入力資料、activity_context などの内部補助文脈だけが入ります。\n"
             "current input message には `<<<OTOMEKAIRO_CURRENT_INPUT>>>` で囲われた current_input JSON だけが入ります。\n"
             "current_input.sender_kind=person かつ response_target_refs が非空の text だけを人物発話として扱います。\n"
             "人物発話の向きでは recent_turns はその会話の本体として解釈します。\n"
@@ -1315,11 +1315,11 @@ def _build_input_interpretation_context_prompt(
 ) -> str:
     payload: dict[str, Any] = {
         "persona_context": persona_context.to_prompt_payload(),
-        "current_time_text": llm_local_time_text(current_time),
+        "time_context": time_context if time_context is not None else {
+            "current_time_text": llm_local_time_text(current_time),
+        },
         "recent_turns": recent_turns,
     }
-    if isinstance(time_context, dict) and time_context:
-        payload["time_context"] = time_context
     if current_visual_observations:
         payload["current_visual_observations"] = current_visual_observations
     if activity_context:

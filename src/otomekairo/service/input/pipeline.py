@@ -216,6 +216,7 @@ class ServiceInputPipelineMixin:
         self,
         *,
         acquisition: ObservationAcquisition,
+        time_context: dict[str, Any] | None = None,
         observations: ObservationContext | None = None,
         input_interpretation: dict[str, Any] | None = None,
         precomputed_states: tuple | None = None,
@@ -247,11 +248,10 @@ class ServiceInputPipelineMixin:
         )
         if trigger_kind == "capability_result" and current_input.sender_kind == "person":
             input_text = current_input.text
-        time_context = self._build_cycle_time_context(
-            state=state,
-            current_time=started_at,
-            current_input=current_input,
-        )
+        if time_context is None:
+            time_context = self._build_cycle_time_context(
+                state=state, current_time=started_at, current_input=current_input,
+            )
         pipeline_assistant_message_target_client_id = self._pipeline_assistant_message_target_client_id(
             current_input=current_input,
             client_context=current_client_context,
@@ -261,7 +261,7 @@ class ServiceInputPipelineMixin:
             observations, input_interpretation = self._interpret_observation_inputs(
                 state=state, acquisition=acquisition, current_input=current_input, recent_turns=recent_turns,
                 client_context=current_client_context, cycle_id=cycle_id,
-                time_context=time_context,
+                reference_time=started_at, time_context=time_context,
             )
         current_visual_observations = self._build_current_visual_observations(
             trigger_kind=trigger_kind, observation_summary=observation_summary,

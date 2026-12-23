@@ -477,6 +477,7 @@ class ServiceInputMixin(
                     "started_time_text": llm_local_datetime_label(conv["started_at"]),
                     "last_turn_time_text": llm_local_datetime_label(conv["last_turn_at"]),
                     "last_turn_age_label": format_relative_age_label(conv["last_turn_at"], current_time),
+                    "elapsed_since_last_turn_label": format_elapsed_duration_ja(conv["last_turn_at"], current_time),
                     "turn_count": conv["turn_count"],
                 }
                 if index + 1 < len(raw_conv_sessions):

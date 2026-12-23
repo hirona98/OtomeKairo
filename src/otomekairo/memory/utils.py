@@ -156,16 +156,13 @@ def llm_local_date_label(local_date: str, *, current_time: str) -> str:
 def format_elapsed_duration_ja(older_iso: str, newer_iso: str) -> str:
     # 2 つの offset 付き timestamp 間の経過長さを生活表現へ整形する。
     seconds = max(0, int((parse_iso(newer_iso) - parse_iso(older_iso)).total_seconds()))
-    if seconds < 90:
+    if seconds < 60:
         return "1分未満"
-    minutes = seconds // 60
-    if minutes < 60:
-        return f"{minutes}分間"
-    hours = minutes // 60
-    if hours < 24:
-        return f"約{hours}時間"
-    days = hours // 24
-    return f"約{days}日"
+    if seconds < 3600:
+        return f"{seconds // 60}分間"
+    if seconds < 86400:
+        return f"約{(seconds + 1800) // 3600}時間"
+    return f"約{(seconds + 43200) // 86400}日"
 
 
 def format_relative_age_label(older_iso: str, newer_iso: str) -> str:
@@ -179,7 +176,8 @@ def format_relative_age_label(older_iso: str, newer_iso: str) -> str:
     hours = minutes // 60
     if hours < 24:
         return f"{hours}時間前"
-    days = hours // 24
+    # 「何日前」は観測日一覧と同じ生活暦で数える。期間の概算は別に扱う。
+    days = (local_datetime(newer_iso).date() - local_datetime(older_iso).date()).days
     return f"{days}日前"
 
 

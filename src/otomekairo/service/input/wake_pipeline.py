@@ -111,7 +111,11 @@ class ServiceInputWakePipelineMixin:
             input_text=input_text, trigger_kind=trigger_kind, interaction_context=interaction_context,
             capability_request_summary=None, is_api_request=wake_message is not None,
         )
+        time_context = self._build_cycle_time_context(
+            state=state, current_time=started_at, current_input=current_input,
+        )
         observations, input_interpretation = self._interpret_observation_inputs(
+            reference_time=started_at, time_context=time_context,
             state=state, acquisition=acquisition, current_input=current_input, recent_turns=recent_turns,
             client_context=client_context, cycle_id=cycle_id,
         )
@@ -124,6 +128,7 @@ class ServiceInputWakePipelineMixin:
                 cycle_label=cycle_label,
                 observations=observations,
                 input_interpretation=input_interpretation,
+                time_context=time_context,
                 observation_summary=observation_summary,
                 trigger_kind=trigger_kind,
             )
@@ -142,6 +147,7 @@ class ServiceInputWakePipelineMixin:
                 cycle_label=cycle_label,
                 observations=observations,
                 input_interpretation=input_interpretation,
+                time_context=time_context,
                 precomputed_states=precomputed_states,
                 observation_summary=observation_summary,
                 trigger_kind=trigger_kind,
@@ -200,6 +206,7 @@ class ServiceInputWakePipelineMixin:
                 cycle_label=cycle_label,
                 observations=observations,
                 input_interpretation=input_interpretation,
+                time_context=time_context,
                 precomputed_states=precomputed_states,
                 observation_summary=observation_summary,
                 trigger_kind=trigger_kind,
@@ -220,6 +227,7 @@ class ServiceInputWakePipelineMixin:
                 self._observation_noop_pipeline(
                     observations=observations,
                     input_interpretation=input_interpretation,
+                    time_context=time_context,
                     precomputed_states=precomputed_states,
                     client_context=client_context,
                     observation_summary=observation_summary,
@@ -235,6 +243,7 @@ class ServiceInputWakePipelineMixin:
         # 起床入力
         pipeline = self._run_input_pipeline(
             acquisition=acquisition, observations=observations, input_interpretation=input_interpretation,
+            time_context=time_context,
             precomputed_states=precomputed_states,
             state=state,
             started_at=started_at,
@@ -271,6 +280,7 @@ class ServiceInputWakePipelineMixin:
         cycle_label: str,
         observations: Any = None,
         input_interpretation: dict[str, Any] | None = None,
+        time_context: dict[str, Any] | None = None,
         precomputed_states: tuple | None = None,
         observation_summary: dict[str, Any] | None = None,
         trigger_kind: str = "background_thinking",
@@ -299,6 +309,8 @@ class ServiceInputWakePipelineMixin:
                 pipeline["observation_snapshot"] = observations.to_trace_payload()
             if isinstance(input_interpretation, dict) and isinstance(input_interpretation.get("recall_hint"), dict):
                 pipeline["recall_hint"] = input_interpretation["recall_hint"]
+        if time_context is not None:
+            pipeline["time_context"] = time_context
         pipeline["background_thinking_preempted"] = True
         return pipeline, input_text, client_context
 

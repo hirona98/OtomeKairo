@@ -323,17 +323,18 @@ def test_temporal_context_formatting_and_self_activity_isolation(tmp_path: Path)
     )
     assert len(full_temporal["recent_runtime_sessions"]) == 3
     assert full_temporal["recent_runtime_sessions"][0]["status"] == "active"
-    assert full_temporal["recent_runtime_sessions"][0]["gap_from_previous_label"] == "約7日"
+    assert full_temporal["recent_runtime_sessions"][0]["gap_from_previous_label"] == "約8日"
     assert full_temporal["recent_runtime_sessions"][1]["status"] == "interrupted"
     assert "last_seen_time_text" in full_temporal["recent_runtime_sessions"][1]
     assert "ended_time_text" not in full_temporal["recent_runtime_sessions"][1]
     assert full_temporal["recent_runtime_sessions"][2]["status"] == "ended"
-    assert full_temporal["recent_runtime_sessions"][2]["ended_age_label"] == "11日前"
+    assert full_temporal["recent_runtime_sessions"][2]["ended_age_label"] == "12日前"
 
     assert len(full_temporal["recent_conversation_sessions"]) == 2
     assert full_temporal["recent_conversation_sessions"][0]["last_turn_age_label"] == "2分前"
-    assert full_temporal["recent_conversation_sessions"][0]["gap_from_previous_label"] == "約11日"
-    assert full_temporal["recent_conversation_sessions"][1]["last_turn_age_label"] == "11日前"
+    assert full_temporal["recent_conversation_sessions"][0]["gap_from_previous_label"] == "約12日"
+    assert full_temporal["recent_conversation_sessions"][1]["last_turn_age_label"] == "12日前"
+    assert full_temporal["recent_conversation_sessions"][1]["elapsed_since_last_turn_label"] == "約12日"
 
     assert full_temporal["recent_observation_dates"] == [
         "2026年12月10日（12日前）",
@@ -411,8 +412,8 @@ def test_recall_pack_selection_and_prompts_include_time_context_and_age_labels(t
     )
     assert source_pack["time_context"] == time_context
     by_section = {s["section_name"]: s["candidates"] for s in source_pack["candidate_sections"]}
-    assert by_section["person_model"][0]["age_label"] == "11日前"
-    assert by_section["episodic_evidence"][0]["age_label"] == "11日前"
+    assert by_section["person_model"][0]["age_label"] == "12日前"
+    assert by_section["episodic_evidence"][0]["age_label"] == "12日前"
 
     # 2. input_interpretation messages
     messages = build_input_interpretation_messages(
@@ -432,6 +433,7 @@ def test_recall_pack_selection_and_prompts_include_time_context_and_age_labels(t
     )
     internal_payload = json.loads(messages[1]["content"].splitlines()[1])
     assert internal_payload["time_context"] == time_context
+    assert "current_time_text" not in internal_payload
 
     # 3. _compact_recall_pack with current_time adds age_label
     compact = _compact_recall_pack(
@@ -478,9 +480,9 @@ def test_recall_pack_selection_and_prompts_include_time_context_and_age_labels(t
         current_time=now,
     )
     assert compact["person_model"][0]["age_label"] == "12日前"
-    assert compact["episodic_evidence"][0]["age_label"] == "11日前"
-    assert compact["event_evidence"][0]["age_label"] == "11日前"
-    assert compact["visual_observations"][0]["age_label"] == "11日前"
+    assert compact["episodic_evidence"][0]["age_label"] == "12日前"
+    assert compact["event_evidence"][0]["age_label"] == "12日前"
+    assert compact["visual_observations"][0]["age_label"] == "12日前"
 
 
 def test_build_visual_observations_allocates_recent_and_important_slots_in_two_source_environment(
@@ -563,7 +565,7 @@ def test_age_and_date_formatters_handle_days_and_activity_compatibility() -> Non
     assert format_relative_age_label("2026-12-21T20:51:00+09:00", now) == "1日前"
     assert format_relative_age_label("2026-12-10T20:51:00+09:00", now) == "12日前"
 
-    assert format_elapsed_duration_ja("2026-12-10T23:33:16+09:00", "2026-12-22T20:47:33+09:00") == "約11日"
+    assert format_elapsed_duration_ja("2026-12-10T23:33:16+09:00", "2026-12-22T20:47:33+09:00") == "約12日"
     assert llm_local_date_label("2026-12-22", current_time=now) == "2026年12月22日（今日）"
     assert llm_local_date_label("2026-12-21", current_time=now) == "2026年12月21日（昨日）"
     assert llm_local_date_label("2026-12-10", current_time=now) == "2026年12月10日（12日前）"
@@ -681,9 +683,9 @@ def test_conversation_cycle_propagates_temporal_context_end_to_end_and_touches_r
     interpret_tc = captured["interpret_time_context"]
     assert isinstance(interpret_tc, dict)
     assert len(interpret_tc["temporal_context"]["recent_runtime_sessions"]) == 2
-    assert interpret_tc["temporal_context"]["recent_runtime_sessions"][0]["gap_from_previous_label"] == "約11日"
+    assert interpret_tc["temporal_context"]["recent_runtime_sessions"][0]["gap_from_previous_label"] == "約12日"
     assert len(interpret_tc["temporal_context"]["recent_conversation_sessions"]) == 1
-    assert interpret_tc["temporal_context"]["recent_conversation_sessions"][0]["last_turn_age_label"] == "11日前"
+    assert interpret_tc["temporal_context"]["recent_conversation_sessions"][0]["last_turn_age_label"] == "12日前"
     assert interpret_tc["temporal_context"]["recent_observation_dates"] == ["2026年12月10日（12日前）"]
 
     # 2) recall_pack_selection に time_context と候補 age_label が渡っている
@@ -691,7 +693,7 @@ def test_conversation_cycle_propagates_temporal_context_end_to_end_and_touches_r
     assert isinstance(selection_pack, dict)
     assert selection_pack["time_context"] == interpret_tc
     ep_section = next(s for s in selection_pack["candidate_sections"] if s["section_name"] == "episodic_evidence")
-    assert ep_section["candidates"][0]["age_label"] == "11日前"
+    assert ep_section["candidates"][0]["age_label"] == "12日前"
 
     # 3) decision_generation に time_context と current_time が渡っている
     decision_ctx = captured["decision_context"]
@@ -747,3 +749,45 @@ def test_self_activity_skips_visual_index_search_recent_records_and_digests(tmp_
     materials["self_activity_recall_pack"]["visual_daily_digests"] = [{"local_date": "2026-12-10"}]
     with pytest.raises(ValueError, match="cannot use visual recall"):
         service._build_self_activity_decision_context(**kwargs, **materials)
+
+
+def test_calendar_day_difference_and_elapsed_duration_are_independent():
+    previous = "2026-12-10T23:51:00+09:00"
+    now = "2026-12-12T00:01:00+09:00"
+    assert format_relative_age_label(previous, now) == "2日前"
+    assert format_elapsed_duration_ja(previous, now) == "約1日"
+    assert format_elapsed_duration_ja("2026-12-12T00:00:00+09:00", now) == "1分間"
+    assert format_elapsed_duration_ja("2026-12-12T00:00:01+09:00", now) == "1分未満"
+
+
+def test_interpretation_keeps_cycle_clock_across_midnight(tmp_path):
+    service = OtomeKairoService(tmp_path)
+    state = service.store.read_state()
+    state["model_presets"][state["selected_model_preset_id"]]["model"] = "mock-test"
+    started = "2026-12-22T23:59:59+09:00"
+    observed = "2026-12-23T00:00:01+09:00"
+    current = CurrentInput("system", None, "wake", (), None, "確認。")
+    tc = service._build_cycle_time_context(state=state, current_time=started, current_input=current)
+    acquisition = service._new_observation_acquisition(state)
+    try:
+        with (
+            patch.object(service, "_now_iso", return_value=observed),
+            patch.object(type(service.llm), "generate_input_interpretation",
+                         wraps=service.llm.generate_input_interpretation) as interpret,
+        ):
+            context, _ = service._interpret_observation_inputs(
+                state=state, acquisition=acquisition, reference_time=started, time_context=tc,
+                current_input=current, recent_turns=[], client_context={}, cycle_id=None,
+            )
+    finally:
+        acquisition.close()
+    assert context.snapshot.snapshot_at == observed
+    call = interpret.call_args.kwargs
+    assert call["current_time"] == started
+    assert call["time_context"] is tc
+    messages = build_input_interpretation_messages(**{
+        key: value for key, value in call.items() if key not in {"model_config", "input_text"}
+    })
+    payload = json.loads(messages[1]["content"].splitlines()[1])
+    assert "current_time_text" not in payload
+    assert "23時59分59秒" in payload["time_context"]["current_time_text"]

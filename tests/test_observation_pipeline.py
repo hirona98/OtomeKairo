@@ -185,7 +185,7 @@ def test_multiple_sources_record_each_image_before_decision(service):
     service._collect_material_images(acquisition=acquisition, images=[IMAGE, IMAGE], target=target,
                                      origin_kind='conversation_attachment', observed_at=STAMP)
     try:
-        context, result = service._interpret_observation_inputs(state=state, acquisition=acquisition,
+        context, result = service._interpret_observation_inputs(reference_time=STAMP, state=state, acquisition=acquisition,
             current_input=CurrentInput('system', None, 'wake', (), None, '取得資料を確認する。'),
             recent_turns=[], client_context={}, cycle_id='cycle:multiple')
         assert len(result['observation_interpretations']) == 2
