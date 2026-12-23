@@ -122,7 +122,7 @@ def _visual_evidence_time_instruction() -> str:
         "WorkspaceContext の source=fresh_visual_observations の候補は取得済み観測の内容、capability 候補は今後利用できる手段です。"
         "取得済み観測を根拠に選ぶことと、同じカメラを再取得する能力を見送ることを分けます。"
         "RecallPack の visual_observations と visual_daily_digests は、過去の定期思考や会話時に保存された視覚観測と日次まとめです。"
-        "記録がある日付に見ていた内容と、未稼働などで記録がない期間を分けて述べます。"
+        "観測記録のない日の稼働状況は稼働履歴で別に確かめます。"
         "想起内で最も新しい記録も、この回の成功した観測とは時点が異なります。"
         "現在の映像を説明・照合する場合は現在の一次観測を根拠にし、過去資料は過去の比較や経緯として使う場合にだけ、その役割を明示して参照します。"
         "今回と過去の詳細説明にある特徴・出所・時刻を比較し、同じ対象を以前見た根拠があるか、似ているだけか、判断できないかを確かめて表現します。"
@@ -308,13 +308,24 @@ def _memory_processing_boundary_instruction() -> str:
     )
 
 
+def _temporal_context_instruction() -> str:
+    return (
+        "time_context.temporal_context は今回の判断基準時刻までの記録です。日付の差と実際に経った期間を区別します。"
+        "latest_contact の person は相手の最終発話、self は自分の最終発話、exchange は最後に両者がやり取りした時刻です。"
+        "recent_conversation_sessions の two_way は双方の発話、person_only と self_only は片側だけの発話です。"
+        "record_coverage の older_records_omitted は一覧より古い記録あり、all_saved_records は保存分全件、"
+        "no_saved_records は記録なし、no_target は対象未指定です。記録開始前や一覧外の出来事は未確認として扱います。"
+        "recent_observation_dates は観測記録のある日付です。停止期間は recent_runtime_sessions の終了から次の起動までを根拠にします。"
+        "interrupted の last_seen_time_text は最終生存確認です。since_previous_last_seen_label の間の停止時刻は不明です。\n"
+    )
+
+
 def _memory_evidence_time_instruction() -> str:
     return (
         "answer_contract は想起前に決めた検索対象と根拠の種類です。根拠の有無は、想起後の recall_pack と evidence_pack に照らして判断します。"
-        "time_context.temporal_context の recent_runtime_sessions（自分の稼働区間と空白）、recent_conversation_sessions（対象との会話区間と空白）、recent_observation_dates（視覚観測記録のある日付）を、時間経過・未稼働の空白・前回会話の時期・記録の有無の一次根拠として現在時刻と照合します。"
-        "recent_runtime_sessions で status=interrupted の区間は正常終了時刻が未記録であり、last_seen_time_text を最後に稼働を確認した時刻として扱います。\n"
-        "evidence_pack.answer_contract.contract=exact_boundary の境界日時は evidence_pack.boundary_at です。"
-        "これは対象範囲で最初または最新の会話が起きた日時です。event.text と episode.summary は、その会話の中で話された内容です。"
+        + _temporal_context_instruction()
+        + "exact_boundary の evidence_pack.boundary_at は対象範囲で最初または最新の発話などのイベント日時です。"
+        "その発話と相互のやり取りの時刻は異なる場合があります。event.text と episode.summary は当時の内容です。"
         "本文中で『前回は昨日』と述べた記録も、その本文を話した日時は boundary_at に従って答えます。\n"
         "現在の人物の好みや継続理解は、最新の本人発話と person_model などの有効な記憶を、status、valid_from、valid_to、last_confirmed_at に照らして判断します。"
         "有効な継続理解があるときは、それをその人物について今覚えている内容として答え、訂正履歴の確認範囲は別に説明します。"
@@ -1244,6 +1255,7 @@ def _build_input_interpretation_system_prompt(*, include_world_state_reports: bo
             "persona_context の人格全体に基づき、この role の問いと出力契約に従って処理してください。ユーザー発話、時刻参照、根拠分類を人格で上書きしてはいけません。",
         ),
         ("人物参照", _person_reference_instruction()),
+        ("時間軸", _temporal_context_instruction()),
         (
             "意味レイヤー境界",
             _semantic_layer_boundary_instruction("観測事実層と入力解釈層")
@@ -1277,6 +1289,7 @@ def _build_input_interpretation_system_prompt(*, include_world_state_reports: bo
             + "answer_contract は回答生成前にどの根拠を直接確認するかの契約です。一般応答は summary を返してください。\n"
             + "境界を求める入力は exact_boundary、発話の原文を求める入力は exact_statement、根拠や出典は provenance、矛盾確認は conflict_check です。\n"
             + "exact_boundary は対象範囲内の会話event全体の先頭・末尾を問う契約です。活動など内容の条件を満たす最後の事実を尋ねる場合は provenance を選び、ActivityContextやRecallPackの該当する根拠を使います。\n"
+            + "現在の相手と最後に双方がやり取りした時刻は latest_contact.exchange を参照する summary を選び、片側の最新発話の境界と区別します。\n"
             + "境界指定と原文要求が同時にあるときは exact_statement を選び、境界は boundary に入れます。\n"
             + "正確な日時を求める入力は、境界が主題なら exact_boundary、特定発話や根拠の日時が主題なら provenance です。\n"
             + "原文を求めるが対象発話が指定されていないときは exact_statement を選び、query_terms は空配列です。\n"
@@ -2209,7 +2222,8 @@ def _build_recall_pack_selection_system_prompt() -> str:
         "経緯や変化の順序を尋ねる問いでは、最初の報告、訂正、中間の変化、最後の状態を支える候補を組にして選びます。"
         "現在の値や後の報告に含まれる過去の値だけで途中の出来事を代替せず、その出来事の時点と本人報告を残します。\n"
         "primary_recall_focus=commitment では open loop や active commitment を重く見やすくし、primary_recall_focus=episodic や time_reference=past では episodic_evidence を前へ置きやすくしてください。\n"
-        "source pack に time_context がある場合は、現在時刻と時間軸（temporal_context）に各候補の時期（formed_at / last_confirmed_at / age_label）を照合し、問いが指す時期や空白の前後に対応する候補を選んでください。\n"
+        + _temporal_context_instruction()
+        + "source pack に time_context がある場合は、現在時刻と時間軸（temporal_context）に各候補の時期（formed_at / last_confirmed_at / age_label）を照合し、問いが指す時期や空白の前後に対応する候補を選んでください。\n"
         "比較不能なら候補を広く並べるより、少なく選んでください。"
     )
 

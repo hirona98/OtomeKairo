@@ -1090,7 +1090,7 @@ class SQLiteMemoryStore(
             })
         return list(groups.values())
 
-    def list_recent_conversation_sessions(
+    def load_conversation_timeline(
         self,
         *,
         memory_set_id: str,
@@ -1099,78 +1099,71 @@ class SQLiteMemoryStore(
         interaction_ref: str | None = None,
         person_ref: str | None = None,
         limit: int = 5,
-    ) -> list[dict[str, Any]]:
-        # 対象会話・人物の発話履歴を隣接発話間隔（gap_minutes）で会話区間へ決定論的に集約する。
-        if limit <= 0:
-            return []
-        if gap_minutes <= 0:
-            raise ValueError("gap_minutes must be a positive integer.")
+    ) -> dict[str, Any]:
+        if limit <= 0 or gap_minutes <= 0:
+            raise ValueError("limit and gap_minutes must be positive.")
+        if not interaction_ref and not person_ref:
+            raise ValueError("A conversation timeline requires an interaction or person.")
         before_dt = parse_iso(before_iso)
         gap_threshold = timedelta(minutes=gap_minutes)
-
         clauses = [
             "memory_set_id = ?",
             "kind IN ('conversation_input', 'speech')",
             "text IS NOT NULL",
         ]
         params: list[Any] = [memory_set_id]
-        normalized_interaction = interaction_ref.strip() if isinstance(interaction_ref, str) else ""
-        normalized_person = person_ref.strip() if isinstance(person_ref, str) else ""
-        if normalized_interaction:
-            clauses.append("interaction_ref = ?")
-            params.append(normalized_interaction)
-        elif normalized_person:
-            clauses.append(
-                "(speaker_ref = ? OR EXISTS (SELECT 1 FROM json_each(participant_refs_json) WHERE value = ?))"
-            )
-            params.extend([normalized_person, normalized_person])
-
+        self._append_evidence_scope(clauses, params, person_ref, interaction_ref)
         query = f"""
-            SELECT created_at
+            SELECT created_at, kind, interaction_ref
             FROM events
             WHERE {' AND '.join(clauses)}
             ORDER BY created_at DESC, rowid DESC
         """
         sessions: list[dict[str, Any]] = []
-        current_session: dict[str, Any] | None = None
-        prev_dt = None
+        latest: dict[str, str] = {}
+        previous = None
+        previous_dt = None
+        truncated = False
         with self._memory_db_read() as conn:
             for row in conn.execute(query, params):
-                created_at = row["created_at"]
-                row_dt = parse_iso(created_at)
-                if row_dt >= before_dt:
+                timestamp = row["created_at"]
+                dt = parse_iso(timestamp)
+                if dt >= before_dt:
                     continue
-                if current_session is None:
-                    current_session = {
-                        "started_at": created_at,
-                        "last_turn_at": created_at,
-                        "turn_count": 1,
-                    }
-                    prev_dt = row_dt
-                    continue
-                assert prev_dt is not None
-                if prev_dt - row_dt > gap_threshold:
-                    sessions.append(current_session)
-                    if len(sessions) >= limit:
-                        current_session = None
-                        break
-                    current_session = {
-                        "started_at": created_at,
-                        "last_turn_at": created_at,
-                        "turn_count": 1,
-                    }
+                side = "person" if row["kind"] == "conversation_input" else "self"
+                latest.setdefault(side, timestamp)
+                if (previous is None or previous["interaction_ref"] != row["interaction_ref"]
+                        or previous_dt - dt > gap_threshold):
+                    if len(sessions) < limit:
+                        sessions.append({
+                            "started_at": timestamp, "last_turn_at": timestamp,
+                            "turn_count": 1, "participation": f"{side}_only",
+                        })
+                    else:
+                        truncated = True
                 else:
-                    current_session["started_at"] = created_at
-                    current_session["turn_count"] += 1
-                prev_dt = row_dt
-        if current_session is not None and len(sessions) < limit:
-            sessions.append(current_session)
-        return sessions
+                    # 新しい順なので、話者が交替したときの新しい側がやり取りの成立時刻。
+                    exchanged = previous["kind"] != row["kind"]
+                    if exchanged:
+                        latest.setdefault("exchange", previous["created_at"])
+                    if not truncated:
+                        session = sessions[-1]
+                        session["started_at"] = timestamp
+                        session["turn_count"] += 1
+                        if exchanged:
+                            session["participation"] = "two_way"
+                # 一方的な発話が一覧を埋めても、最後の相互発話を見失わない。
+                if truncated and "exchange" in latest:
+                    break
+                previous = row
+                previous_dt = dt
+        return {"sessions": sessions, "latest": latest, "truncated": truncated}
 
     def list_recent_observation_dates(
         self,
         *,
         memory_set_id: str,
+        before_iso: str,
         limit: int = 7,
     ) -> list[str]:
         if limit <= 0:
@@ -1181,11 +1174,12 @@ class SQLiteMemoryStore(
                 SELECT DISTINCT substr(observed_at, 1, 10) AS local_date
                 FROM visual_observation_records
                 WHERE memory_set_id = ?
+                  AND observed_at < ?
                   AND retention_status != 'excluded'
                 ORDER BY local_date DESC
                 LIMIT ?
                 """,
-                (memory_set_id, limit),
+                (memory_set_id, before_iso, limit),
             ).fetchall()
         return [str(row["local_date"]) for row in rows if row["local_date"]]
 

@@ -283,7 +283,8 @@ class ServiceInputDecisionComparisonMixin:
         return {
             **time_context,
             "temporal_context": {
-                "recent_runtime_sessions": list(temporal.get("recent_runtime_sessions") or []),
+                "recent_runtime_sessions": temporal["recent_runtime_sessions"],
+                "record_coverage": {"runtime_sessions": temporal["record_coverage"]["runtime_sessions"]},
             },
         }
 

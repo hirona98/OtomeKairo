@@ -41,6 +41,16 @@ from otomekairo.service.input.world_state import ServiceInputWorldStateMixin
 from otomekairo.world_state.models import WorldStateTrace
 
 
+RECENT_SESSION_LIMIT = 5
+OBSERVATION_DATE_LIMIT = 7
+
+
+def _record_coverage(items: list, truncated: bool) -> str:
+    if not items:
+        return "no_saved_records"
+    return "older_records_omitted" if truncated else "all_saved_records"
+
+
 class ServiceInputMixin(
     ServiceInputObservationsMixin,
     ServiceInputCycleMixin,
@@ -414,7 +424,11 @@ class ServiceInputMixin(
         include_person_context: bool = True,
     ) -> dict[str, Any]:
         # 直近の稼働区間（本体横断）
-        raw_runtime_sessions = self.store.list_recent_runtime_sessions(limit=5)
+        runtime_rows = self.store.list_recent_runtime_sessions(limit=RECENT_SESSION_LIMIT + 1)
+        raw_runtime_sessions = runtime_rows[:RECENT_SESSION_LIMIT]
+        coverage = {
+            "runtime_sessions": _record_coverage(raw_runtime_sessions, len(runtime_rows) > RECENT_SESSION_LIMIT),
+        }
         recent_runtime_sessions: list[dict[str, Any]] = []
         for index, session in enumerate(raw_runtime_sessions):
             started_at = session["started_at"]
@@ -442,16 +456,17 @@ class ServiceInputMixin(
                 entry["last_seen_age_label"] = format_relative_age_label(session["last_seen_at"], current_time)
             if index + 1 < len(raw_runtime_sessions):
                 previous = raw_runtime_sessions[index + 1]
-                previous_end_at = (
-                    previous["ended_at"]
-                    if previous["status"] == "ended"
-                    else previous["last_seen_at"]
-                )
-                entry["gap_from_previous_label"] = format_elapsed_duration_ja(previous_end_at, started_at)
+                if previous["status"] == "ended":
+                    entry["gap_from_previous_label"] = format_elapsed_duration_ja(previous["ended_at"], started_at)
+                elif previous["status"] == "interrupted":
+                    entry["since_previous_last_seen_label"] = format_elapsed_duration_ja(
+                        previous["last_seen_at"], started_at,
+                    )
             recent_runtime_sessions.append(entry)
 
         temporal_context: dict[str, Any] = {
             "recent_runtime_sessions": recent_runtime_sessions,
+            "record_coverage": coverage,
         }
         if not include_person_context:
             return temporal_context
@@ -459,19 +474,25 @@ class ServiceInputMixin(
         # 対象会話・人物との直近の会話区間
         memory_set_id = state["selected_memory_set_id"]
         recent_conversation_sessions: list[dict[str, Any]] = []
+        coverage["conversation_sessions"] = "no_target"
         if (isinstance(interaction_ref, str) and interaction_ref.strip()) or (
             isinstance(current_person_ref, str) and current_person_ref.strip()
         ):
             selected_preset = state["model_presets"][state["selected_model_preset_id"]]
             gap_minutes = int(selected_preset["prompt_window"]["recent_turn_minutes"])
-            raw_conv_sessions = self.store.list_recent_conversation_sessions(
+            timeline = self.store.load_conversation_timeline(
                 memory_set_id=memory_set_id,
                 before_iso=current_time,
                 gap_minutes=gap_minutes,
                 interaction_ref=interaction_ref,
                 person_ref=current_person_ref,
-                limit=5,
+                limit=RECENT_SESSION_LIMIT,
             )
+            raw_conv_sessions = timeline["sessions"]
+            coverage["conversation_sessions"] = _record_coverage(raw_conv_sessions, timeline["truncated"])
+            temporal_context["latest_contact"] = {
+                key: llm_local_datetime_label(value) for key, value in timeline["latest"].items()
+            }
             for index, conv in enumerate(raw_conv_sessions):
                 conv_entry: dict[str, Any] = {
                     "started_time_text": llm_local_datetime_label(conv["started_at"]),
@@ -479,6 +500,7 @@ class ServiceInputMixin(
                     "last_turn_age_label": format_relative_age_label(conv["last_turn_at"], current_time),
                     "elapsed_since_last_turn_label": format_elapsed_duration_ja(conv["last_turn_at"], current_time),
                     "turn_count": conv["turn_count"],
+                    "participation": conv["participation"],
                 }
                 if index + 1 < len(raw_conv_sessions):
                     previous_conv = raw_conv_sessions[index + 1]
@@ -491,12 +513,14 @@ class ServiceInputMixin(
         # 視覚観測記録がある直近の日付
         observation_dates = self.store.list_recent_observation_dates(
             memory_set_id=memory_set_id,
-            limit=7,
+            before_iso=current_time,
+            limit=OBSERVATION_DATE_LIMIT + 1,
         )
+        coverage["observation_dates"] = _record_coverage(observation_dates, len(observation_dates) > OBSERVATION_DATE_LIMIT)
         temporal_context["recent_conversation_sessions"] = recent_conversation_sessions
         temporal_context["recent_observation_dates"] = [
             llm_local_date_label(local_date, current_time=current_time)
-            for local_date in observation_dates
+            for local_date in observation_dates[:OBSERVATION_DATE_LIMIT]
         ]
         return temporal_context
 

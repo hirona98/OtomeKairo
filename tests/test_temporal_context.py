@@ -241,28 +241,32 @@ def test_conversation_sessions_segment_across_long_gaps_and_multiple_turns(tmp_p
         role="assistant", kind="speech", text="おかえりなさい。",
     )
 
-    sessions = service.store.list_recent_conversation_sessions(
+    timeline = service.store.load_conversation_timeline(
         memory_set_id=memory_set_id,
         before_iso="2026-12-22T20:51:00+09:00",
         gap_minutes=30,
         interaction_ref="interaction:direct:person:1",
         limit=5,
     )
+    sessions = timeline["sessions"]
     assert len(sessions) == 3
     assert sessions[0] == {
         "started_at": "2026-12-22T20:48:19+09:00",
         "last_turn_at": "2026-12-22T20:48:40+09:00",
         "turn_count": 2,
+        "participation": "two_way",
     }
     assert sessions[1] == {
         "started_at": "2026-12-10T21:20:00+09:00",
         "last_turn_at": "2026-12-10T21:31:22+09:00",
         "turn_count": 3,
+        "participation": "two_way",
     }
     assert sessions[2] == {
         "started_at": "2026-12-02T20:00:00+09:00",
         "last_turn_at": "2026-12-02T20:01:00+09:00",
         "turn_count": 2,
+        "participation": "two_way",
     }
 
 
@@ -323,7 +327,8 @@ def test_temporal_context_formatting_and_self_activity_isolation(tmp_path: Path)
     )
     assert len(full_temporal["recent_runtime_sessions"]) == 3
     assert full_temporal["recent_runtime_sessions"][0]["status"] == "active"
-    assert full_temporal["recent_runtime_sessions"][0]["gap_from_previous_label"] == "約8日"
+    assert full_temporal["recent_runtime_sessions"][0]["since_previous_last_seen_label"] == "約8日"
+    assert "gap_from_previous_label" not in full_temporal["recent_runtime_sessions"][0]
     assert full_temporal["recent_runtime_sessions"][1]["status"] == "interrupted"
     assert "last_seen_time_text" in full_temporal["recent_runtime_sessions"][1]
     assert "ended_time_text" not in full_temporal["recent_runtime_sessions"][1]
@@ -349,11 +354,12 @@ def test_temporal_context_formatting_and_self_activity_isolation(tmp_path: Path)
         current_person_ref="person:1",
         include_person_context=False,
     )
-    assert set(isolated_temporal.keys()) == {"recent_runtime_sessions"}
+    assert set(isolated_temporal) == {"recent_runtime_sessions", "record_coverage"}
+    assert isolated_temporal["record_coverage"] == {"runtime_sessions": "all_saved_records"}
 
     full_time_context = service._build_time_context(current_time=now, temporal_context=full_temporal)
     isolated_time_context = service._self_activity_time_context(full_time_context)
-    assert set(isolated_time_context["temporal_context"].keys()) == {"recent_runtime_sessions"}
+    assert isolated_time_context["temporal_context"] == isolated_temporal
     assert len(isolated_time_context["temporal_context"]["recent_runtime_sessions"]) == 3
 
 
@@ -791,3 +797,78 @@ def test_interpretation_keeps_cycle_clock_across_midnight(tmp_path):
     payload = json.loads(messages[1]["content"].splitlines()[1])
     assert "current_time_text" not in payload
     assert "23時59分59秒" in payload["time_context"]["current_time_text"]
+
+
+def test_last_exchange_survives_one_sided_sessions_and_excludes_other_people(tmp_path):
+    service = OtomeKairoService(tmp_path)
+    state = service.store.read_state()
+    mid = state["selected_memory_set_id"]
+    interaction = "interaction:direct:person:1"
+    state["model_presets"][state["selected_model_preset_id"]]["prompt_window"]["recent_turn_minutes"] = 30
+
+    def turn(at, kind, person="person:1"):
+        _seed_turn_event(
+            service, memory_set_id=mid, created_at=at, interaction_ref=interaction,
+            role="assistant" if kind == "speech" else "person", kind=kind,
+            speaker_ref="self" if kind == "speech" else person, participant_refs=[person], text="発話",
+        )
+
+    turn("2026-12-10T20:00:00+09:00", "conversation_input")
+    turn("2026-12-10T20:30:00+09:00", "speech")
+    turn("2026-12-10T20:31:00+09:00", "speech")
+    turn("2026-12-10T21:01:01+09:00", "conversation_input")
+    for day in range(11, 17):
+        turn(f"2026-12-{day}T20:00:00+09:00", "speech")
+    turn("2026-12-16T20:01:00+09:00", "conversation_input", "person:2")
+    turn("2026-12-16T20:02:00+09:00", "conversation_input")
+    temporal = service._build_temporal_context(
+        state=state, current_time="2026-12-16T20:02:00+09:00",
+        interaction_ref=interaction, current_person_ref="person:1",
+    )
+    assert [s["participation"] for s in temporal["recent_conversation_sessions"]] == ["self_only"] * 5
+    assert temporal["record_coverage"]["conversation_sessions"] == "older_records_omitted"
+    assert temporal["latest_contact"] == {
+        "person": llm_local_datetime_label("2026-12-10T21:01:01+09:00"),
+        "self": llm_local_datetime_label("2026-12-16T20:00:00+09:00"),
+        "exchange": llm_local_datetime_label("2026-12-10T20:30:00+09:00"),
+    }
+
+
+def test_record_coverage_only_marks_actual_truncation(tmp_path):
+    service = OtomeKairoService(tmp_path)
+    state = service.store.read_state()
+    mid = state["selected_memory_set_id"]
+    now = "2026-12-22T20:51:00+09:00"
+    empty = service._build_temporal_context(state=state, current_time=now)
+    assert empty["record_coverage"] == {
+        "conversation_sessions": "no_target", "runtime_sessions": "no_saved_records",
+        "observation_dates": "no_saved_records",
+    }
+    assert "latest_contact" not in empty
+    for day in range(1, 6):
+        service.store.start_runtime_session(started_at=f"2026-12-0{day}T20:00:00+09:00")
+    records = [
+        _visual_record(visual_id=f"visual_observation:{day}", memory_set_id=mid,
+                       observed_at=f"2026-12-{day:02d}T20:00:00+09:00")
+        for day in [*range(1, 8), 9, 23]
+    ]
+    records[-2]["retention_status"] = "excluded"
+    service.store.persist_observations(visual_records=records, sensor_events=[])
+    full = service._build_temporal_context(state=state, current_time=now, current_person_ref="person:1")
+    assert full["record_coverage"] == {
+        "conversation_sessions": "no_saved_records", "runtime_sessions": "all_saved_records",
+        "observation_dates": "all_saved_records",
+    }
+    assert full["latest_contact"] == {}
+    assert full["recent_observation_dates"][0].startswith("2026年12月7日")
+    service.store.start_runtime_session(started_at="2026-12-06T20:00:00+09:00")
+    service.store.persist_observations(visual_records=[_visual_record(
+        visual_id="visual_observation:8", memory_set_id=mid, observed_at="2026-12-08T20:00:00+09:00",
+    )], sensor_events=[])
+    truncated = service._build_temporal_context(state=state, current_time=now)
+    assert len(truncated["recent_runtime_sessions"]) == 5
+    assert len(truncated["recent_observation_dates"]) == 7
+    assert truncated["record_coverage"]["runtime_sessions"] == "older_records_omitted"
+    assert truncated["record_coverage"]["observation_dates"] == "older_records_omitted"
+    isolated = service._self_activity_time_context({"temporal_context": truncated})
+    assert isolated["temporal_context"]["record_coverage"] == {"runtime_sessions": "older_records_omitted"}
