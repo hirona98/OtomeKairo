@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -219,3 +220,24 @@ def test_migration_cli_migrates_v19_memory_db(tmp_path: Path) -> None:
     }
     store = SQLiteMemoryStore(tmp_path)
     assert store.list_recent_runtime_sessions(limit=5) == []
+
+
+def test_bind_failure_does_not_migrate_database(tmp_path):
+    from runtime_server import launch_server
+
+    root = tmp_path / "data"
+    store = SQLiteMemoryStore(root)
+    with closing(sqlite3.connect(store.memory_db_path)) as db:
+        db.execute("DROP TABLE runtime_sessions")
+        db.execute("PRAGMA user_version = 19")
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            sock.listen()
+            failed = launch_server(root, sock.getsockname()[1])
+            assert failed.returncode == 2, failed.stderr
+            assert db.execute("PRAGMA user_version").fetchone() == (19,)
+            assert db.execute("SELECT 1 FROM sqlite_master WHERE name='runtime_sessions'").fetchone() is None
+        success = launch_server(root, 0)
+        assert success.returncode == 0, success.stderr
+        assert db.execute("PRAGMA user_version").fetchone() == (20,)
+        assert db.execute("SELECT status FROM runtime_sessions").fetchall() == [("ended",)]

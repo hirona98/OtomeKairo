@@ -126,13 +126,15 @@ class OtomeKairoHttpServer(ThreadingHTTPServer):
     def __init__(
         self,
         server_address: tuple[str, int],
-        service: OtomeKairoService,
+        service: OtomeKairoService | None = None,
         *,
         tls_context: ssl.SSLContext | None = None,
     ) -> None:
         # 基底初期化
         super().__init__(server_address, OtomeKairoHandler)
-        self.service = service
+        # 通常起動では bind 成功後に DB を開いて service を設定する。
+        if service is not None:
+            self.service = service
         self.tls_context = tls_context
 
     def process_request_thread(self, request, client_address) -> None:

@@ -70,6 +70,7 @@ class OtomeKairoService(
         self.evidence = EvidenceResolver(store=self.store)
         self.memory = MemoryConsolidator(store=self.store, llm=self.llm)
         self._runtime_state_lock = threading.RLock()
+        self._runtime_session_lock = threading.Lock()
         self._runtime_session_id: str | None = None
         self._runtime_session_last_touched_monotonic: float = 0.0
         self._cycle_coordinator = CycleCoordinator()
@@ -125,7 +126,9 @@ class OtomeKairoService(
         self._log_stream_registry.close_all()
 
     def begin_runtime_session(self) -> dict[str, Any]:
-        with self._runtime_state_lock:
+        with self._runtime_session_lock:
+            if self._runtime_session_id is not None:
+                raise RuntimeError("Runtime session already started.")
             session = self.store.start_runtime_session(started_at=self._now_iso())
             self._runtime_session_id = session["session_id"]
             self._runtime_session_last_touched_monotonic = time.monotonic()
@@ -134,7 +137,7 @@ class OtomeKairoService(
 
     def touch_runtime_session(self, *, min_interval_seconds: float = 0.0) -> None:
         now_monotonic = time.monotonic()
-        with self._runtime_state_lock:
+        with self._runtime_session_lock:
             session_id = self._runtime_session_id
             if session_id is None:
                 return
@@ -147,7 +150,7 @@ class OtomeKairoService(
             self._runtime_session_last_touched_monotonic = now_monotonic
 
     def end_runtime_session(self, *, reason: str | None = None) -> dict[str, Any] | None:
-        with self._runtime_state_lock:
+        with self._runtime_session_lock:
             session_id = self._runtime_session_id
             if session_id is None:
                 return None
@@ -163,6 +166,15 @@ class OtomeKairoService(
             f"runtime_session ended session_id={session['session_id']} reason={session['end_reason'] or '-'}",
         )
         return session
+
+    def _persist_cycle_records(self, **records: Any) -> None:
+        # 終了・定期更新と直列化し、保存成功時だけスロットルを進める。
+        with self._runtime_session_lock:
+            session_id = self._runtime_session_id
+            touch = (session_id, self._now_iso()) if session_id is not None else None
+            self.store.persist_cycle_records(**records, runtime_touch=touch)
+            if touch is not None:
+                self._runtime_session_last_touched_monotonic = time.monotonic()
 
     def start_background_thinking_scheduler(self) -> None:
         # 既存

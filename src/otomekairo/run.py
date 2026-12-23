@@ -12,6 +12,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from otomekairo.data_dir import lock_data_dir
 from otomekairo.http_server import OtomeKairoHttpServer
 from otomekairo.migrations.memory_db import migrate_memory_db_if_needed
 from otomekairo.service.app import OtomeKairoService
@@ -142,6 +143,11 @@ def main() -> None:
     host = os.environ.get("OTOMEKAIRO_HOST", "0.0.0.0")
     port = int(os.environ.get("OTOMEKAIRO_PORT", "55601"))
     root_dir = _resolve_data_dir(base_dir)
+    with lock_data_dir(root_dir):
+        _run_server(base_dir, root_dir, host, port)
+
+
+def _run_server(base_dir: Path, root_dir: Path, host: str, port: int) -> None:
     log_max_bytes = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
     log_backup_count = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_BACKUP_COUNT", "3"))
     shutdown_on_stdin_eof = os.environ.get("OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF") == "1"
@@ -174,15 +180,8 @@ def main() -> None:
     # サービス
     debug_log("Run", f"starting host={host} port={port} data_dir={root_dir}")
     debug_log("Run", f"tls cert={cert_path} key={key_path}")
-    migration_result = migrate_memory_db_if_needed(root_dir)
-    if migration_result["migrated"]:
-        debug_log(
-            "Run",
-            f"memory_db migrated from={migration_result['from_version']} to={migration_result['to_version']}",
-        )
-    service = OtomeKairoService(root_dir=root_dir)
     try:
-        server = OtomeKairoHttpServer((host, port), service, tls_context=context)
+        server = OtomeKairoHttpServer((host, port), tls_context=context)
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
             message = _port_in_use_hint(host, port)
@@ -191,6 +190,20 @@ def main() -> None:
             raise SystemExit(2) from None
         raise
 
+    with server:
+        migration_result = migrate_memory_db_if_needed(root_dir)
+        if migration_result["migrated"]:
+            debug_log(
+                "Run",
+                f"memory_db migrated from={migration_result['from_version']} to={migration_result['to_version']}",
+            )
+        server.service = OtomeKairoService(root_dir=root_dir)
+        _serve(server, root_dir, shutdown_on_stdin_eof)
+
+
+def _serve(server: OtomeKairoHttpServer, root_dir: Path, shutdown_on_stdin_eof: bool) -> None:
+    service = server.service
+    host, port = server.server_address
     # 起動処理
     shutdown_started = threading.Event()
     serve_started = threading.Event()
@@ -271,7 +284,6 @@ def main() -> None:
         service.stop_background_autonomous_run_scheduler()
         service.stop_background_visual_daily_worker()
         service.stop_background_memory_postprocess_worker()
-        server.server_close()
         service.end_runtime_session(reason=shutdown_reason or "normal")
         debug_log("Run", "shutdown complete")
 

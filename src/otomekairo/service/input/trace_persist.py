@@ -365,18 +365,11 @@ class ServiceInputTracePersistMixin:
             ongoing_action_summary=ongoing_action_summary,
             initiative_context=initiative_context,
         )
-        self.store.persist_cycle_records(
+        self._persist_cycle_records(
             events=events,
             retrieval_run=retrieval_run,
             cycle_summary=cycle_summary,
             cycle_trace=cycle_trace,
-        )
-        self.touch_runtime_session()
-        self._register_interaction_participants(
-            memory_set_id=memory_set_id,
-            interaction_context=interaction_context,
-            observed_at=started_at,
-            events=events,
         )
         return events
 
@@ -513,13 +506,12 @@ class ServiceInputTracePersistMixin:
             ongoing_action_summary=ongoing_action_summary,
             initiative_context=initiative_context,
         )
-        self.store.persist_cycle_records(
+        self._persist_cycle_records(
             events=events,
             retrieval_run=retrieval_run,
             cycle_summary=cycle_summary,
             cycle_trace=cycle_trace,
         )
-        self.touch_runtime_session()
         self._register_interaction_participants(
             memory_set_id=memory_set_id,
             interaction_context=interaction_context,

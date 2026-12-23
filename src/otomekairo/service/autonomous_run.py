@@ -2752,7 +2752,7 @@ class ServiceAutonomousRunMixin:
             },
         }
         try:
-            self.store.persist_cycle_records(
+            self._persist_cycle_records(
                 events=[],
                 retrieval_run=retrieval_run,
                 cycle_summary=cycle_summary,

@@ -225,26 +225,6 @@ class ServiceInputCycleMixin:
                 observation_summary=observation_summary,
             )
 
-            # 成功
-            complete_kwargs: dict[str, Any] = {
-                "cycle_id": cycle_id,
-                "started_at": started_at,
-                "state": state,
-                "runtime_summary": runtime_summary,
-                "input_text": input_text,
-                "client_context": current_client_context,
-                "interaction_context": interaction_context,
-                "pipeline": pipeline,
-                "observation_summary": observation_summary,
-            }
-            if on_speech_persisted is not None:
-                complete_kwargs["on_speech_persisted"] = on_speech_persisted
-            response = self._complete_input_success(**complete_kwargs)
-            debug_log(
-                "Conversation",
-                f"{self._short_cycle_id(cycle_id)} done result={response['result_kind']}",
-            )
-            return response
         except RecallPackSelectionError as exc:
             debug_log(
                 "Conversation",
@@ -322,6 +302,27 @@ class ServiceInputCycleMixin:
                 capability_request_summary=capability_request_summary,
                 ongoing_action_transition_summary=ongoing_action_transition_summary,
             )
+        else:
+            # 保存後の配送・後処理の例外を入力失敗として再保存しない。
+            complete_kwargs: dict[str, Any] = {
+                "cycle_id": cycle_id,
+                "started_at": started_at,
+                "state": state,
+                "runtime_summary": runtime_summary,
+                "input_text": input_text,
+                "client_context": current_client_context,
+                "interaction_context": interaction_context,
+                "pipeline": pipeline,
+                "observation_summary": observation_summary,
+            }
+            if on_speech_persisted is not None:
+                complete_kwargs["on_speech_persisted"] = on_speech_persisted
+            response = self._complete_input_success(**complete_kwargs)
+            debug_log(
+                "Conversation",
+                f"{self._short_cycle_id(cycle_id)} done result={response['result_kind']}",
+            )
+            return response
         finally:
             if "acquisition" in locals():
                 acquisition.close()

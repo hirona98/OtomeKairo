@@ -33,6 +33,7 @@ class StoreCycleMixin:
         cycle_summary: dict[str, Any],
         cycle_trace: dict[str, Any],
         visual_observation_records: list[dict[str, Any]] | None = None,
+        runtime_touch: tuple[str, str] | None = None,
     ) -> None:
         # トランザクション
         with self._memory_db() as conn:
@@ -52,6 +53,10 @@ class StoreCycleMixin:
             # 視覚記録追加
             for record in visual_observation_records or []:
                 self._insert_visual_observation_record(conn, record)
+
+            if runtime_touch is not None:
+                session_id, seen_at = runtime_touch
+                self._touch_runtime_session(conn, session_id=session_id, seen_at=seen_at)
 
     def append_events(self, *, events: list[dict[str, Any]]) -> None:
         # 空
@@ -128,7 +133,7 @@ class StoreCycleMixin:
         # 追加
         conn.execute(
             """
-            INSERT OR REPLACE INTO cycle_summaries (
+            INSERT INTO cycle_summaries (
                 cycle_id,
                 server_id,
                 trigger_kind,

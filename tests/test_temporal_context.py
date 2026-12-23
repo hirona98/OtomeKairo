@@ -144,7 +144,7 @@ def test_runtime_session_lifecycle_interrupted_recovery_and_memory_set_isolation
     assert ended_first["end_reason"] == "signal=SIGTERM"
 
     # 終了済みセッションへの touch / end は明示的に失敗する
-    with pytest.raises(ValueError, match="Active runtime session not found"):
+    with pytest.raises(RuntimeError, match="Active runtime session not found"):
         store.touch_runtime_session(session_id=first["session_id"], seen_at="2026-12-10T23:35:00+09:00")
 
     # 2 回目: 異常終了（end されず残存）
@@ -704,4 +704,3 @@ def test_conversation_cycle_propagates_temporal_context_end_to_end_and_touches_r
     latest_session = service.store.list_recent_runtime_sessions(limit=1)[0]
     assert latest_session["session_id"] == active_session["session_id"]
     assert latest_session["last_seen_at"] == "2026-12-22T20:48:19+09:00"
-

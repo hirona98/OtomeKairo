@@ -64,20 +64,25 @@ class StoreRuntimeSessionMixin:
         return _row_to_runtime_session(row)
 
     def touch_runtime_session(self, *, session_id: str, seen_at: str) -> None:
+        with self._memory_db() as conn:
+            self._touch_runtime_session(conn, session_id=session_id, seen_at=seen_at)
+
+    def _touch_runtime_session(
+        self, conn: sqlite3.Connection, *, session_id: str, seen_at: str,
+    ) -> None:
         if not isinstance(session_id, str) or not session_id.strip():
             raise ValueError("session_id must be a non-empty string.")
         timestamp = _require_offset_timestamp(seen_at, "seen_at")
-        with self._memory_db() as conn:
-            cursor = conn.execute(
-                """
-                UPDATE runtime_sessions
-                SET last_seen_at = ?
-                WHERE session_id = ? AND status = 'active'
-                """,
-                (timestamp, session_id),
-            )
-            if cursor.rowcount != 1:
-                raise ValueError(f"Active runtime session not found: {session_id}")
+        cursor = conn.execute(
+            """
+            UPDATE runtime_sessions
+            SET last_seen_at = ?
+            WHERE session_id = ? AND status = 'active'
+            """,
+            (timestamp, session_id),
+        )
+        if cursor.rowcount != 1:
+            raise RuntimeError(f"Active runtime session not found: {session_id}")
 
     def end_runtime_session(
         self,

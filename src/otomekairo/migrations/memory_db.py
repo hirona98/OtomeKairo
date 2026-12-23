@@ -13,6 +13,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from otomekairo.data_dir import lock_data_dir
+
 
 MEMORY_DB_FILE_NAME = "memory.db"
 SOURCE_VERSION = 19
@@ -106,7 +108,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    result = migrate_memory_db_if_needed(args.data_dir)
+    with lock_data_dir(args.data_dir):
+        result = migrate_memory_db_if_needed(args.data_dir)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
