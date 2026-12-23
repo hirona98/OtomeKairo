@@ -161,6 +161,7 @@ class ServiceInputPipelineMixin:
                 client_context={},
                 cycle_label=f"{cycle_label} self_activity",
                 time_context=isolated_time_context,
+                include_visual_recall=False,
             )
             isolated_skills = self._build_agent_skill_context(
                 model_config=model_config,
@@ -827,6 +828,7 @@ class ServiceInputPipelineMixin:
         client_context: dict[str, Any],
         cycle_label: str,
         time_context: dict[str, Any] | None = None,
+        include_visual_recall: bool = True,
     ) -> dict[str, Any]:
         # 入口解釈
         recall_hint_recent_turns = self._recall_hint_recent_turns(recent_turns)
@@ -869,6 +871,7 @@ class ServiceInputPipelineMixin:
             ),
             current_time=started_at,
             time_context=time_context,
+            include_visual_recall=include_visual_recall,
         )
         # 回答根拠解決
         evidence_resolution = self.evidence.build_evidence_resolution(

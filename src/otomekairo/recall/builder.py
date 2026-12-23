@@ -52,6 +52,7 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
         current_person_ref: str | None,
         current_time: str | None = None,
         time_context: dict[str, Any] | None = None,
+        include_visual_recall: bool = True,
     ) -> dict[str, Any]:
         # コンテキスト
         memory_set_id = state["selected_memory_set_id"]
@@ -148,6 +149,7 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
         # 関連セクション群
         association_result = self._build_association_sections(
             state=state, cycle_id=cycle_id, current_visual_observations=current_visual_observations,
+            include_visual_recall=include_visual_recall,
             input_text=augmented_query_text,
             recall_hint=recall_hint,
             scope_context=scope_context,
@@ -314,16 +316,19 @@ class RecallBuilder(RecallSelectionMixin, RecallAssociationMixin, RecallEventEvi
             result=relation_index_result,
             selected_memory_ids=selected_memory_ids,
         )
-        visual_observations = self._build_visual_observations(
-            memory_set_id=memory_set_id,
-            cycle_id=cycle_id, queried_records=[hit["record"] for hit in association_result["visual_hits"]],
-            limit=VISUAL_OBSERVATION_RECALL_LIMIT,
-        )
-        visual_daily_digests = self._build_visual_daily_digests(
-            memory_set_id=memory_set_id,
-            augmented_query_text=augmented_query_text,
-            limit=VISUAL_DAILY_DIGEST_RECALL_LIMIT,
-        )
+        visual_observations = []
+        visual_daily_digests = []
+        if include_visual_recall:
+            visual_observations = self._build_visual_observations(
+                memory_set_id=memory_set_id,
+                cycle_id=cycle_id, queried_records=[hit["record"] for hit in association_result["visual_hits"]],
+                limit=VISUAL_OBSERVATION_RECALL_LIMIT,
+            )
+            visual_daily_digests = self._build_visual_daily_digests(
+                memory_set_id=memory_set_id,
+                augmented_query_text=augmented_query_text,
+                limit=VISUAL_DAILY_DIGEST_RECALL_LIMIT,
+            )
 
         # 結果
         return {

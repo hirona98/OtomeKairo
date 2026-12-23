@@ -16,6 +16,7 @@ class RecallVisualMixin:
 
     def _embed_association_inputs(
         self, *, state: dict[str, Any], cycle_id: str, query_texts: list[str],
+        include_visual_recall: bool = True,
     ) -> tuple[dict[str, int], list[list[float]]]:
         memory_set_id = state["selected_memory_set_id"]
         definition = state["memory_sets"][memory_set_id]["embedding"]
@@ -23,7 +24,7 @@ class RecallVisualMixin:
         try:
             sources = self.store.list_visual_observation_vector_sources(
                 memory_set_id=memory_set_id, cycle_id=cycle_id, embedding_dimension=dimension,
-            )
+            ) if include_visual_recall else []
             entries = []
             for source in sources:
                 record = source["record"]

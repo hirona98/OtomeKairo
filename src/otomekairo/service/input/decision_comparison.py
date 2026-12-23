@@ -219,11 +219,11 @@ class ServiceInputDecisionComparisonMixin:
         if not isinstance(isolated_input, CurrentInput):
             isolated_input = self._self_activity_current_input(current_input, source_workspace)
         recall_hint = kwargs.get("self_activity_recall_hint")
-        if not isinstance(recall_hint, dict):
-            recall_hint = kwargs.get("recall_hint") or {}
         recall_pack = kwargs.get("self_activity_recall_pack")
-        if not isinstance(recall_pack, dict):
-            recall_pack = kwargs.get("recall_pack") or {}
+        if not isinstance(recall_hint, dict) or not isinstance(recall_pack, dict):
+            raise ValueError("Self activity requires isolated recall.")
+        if recall_pack.get("visual_observations") or recall_pack.get("visual_daily_digests"):
+            raise ValueError("Self activity cannot use visual recall.")
         agent_skill_context = kwargs.get("self_activity_agent_skill_context")
         if "self_activity_agent_skill_context" not in kwargs:
             agent_skill_context = kwargs.get("agent_skill_context")

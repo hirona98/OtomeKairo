@@ -704,3 +704,46 @@ def test_conversation_cycle_propagates_temporal_context_end_to_end_and_touches_r
     latest_session = service.store.list_recent_runtime_sessions(limit=1)[0]
     assert latest_session["session_id"] == active_session["session_id"]
     assert latest_session["last_seen_at"] == "2026-12-22T20:48:19+09:00"
+
+
+def test_self_activity_skips_visual_index_search_recent_records_and_digests(tmp_path):
+    service = OtomeKairoService(tmp_path)
+    state = service.store.read_state()
+    memory_set_id = state["selected_memory_set_id"]
+    state["memory_sets"][memory_set_id]["embedding"].update(model="mock-embedding", embedding_dimension=3)
+    preset = state["model_presets"][state["selected_model_preset_id"]]
+    preset["model"] = "mock-test"
+    service.store.persist_observations(visual_records=[_visual_record(
+        visual_id="visual_observation:1", memory_set_id=memory_set_id,
+        observed_at="2026-12-10T22:00:00+09:00", source_kind="desktop",
+        summary="画面に残る個人資料",
+    )], sensor_events=[])
+    current = CurrentInput("system", None, "background_thinking", (), None, "定期思考。")
+    now = "2026-12-22T20:51:00+09:00"
+    tc = service._build_cycle_time_context(state=state, current_time=now, current_input=current)
+    pool = [{"source": "test", "factor_ref": "periodic_thought_topic:test", "kind": "periodic_thought_topic"}]
+    with (
+        patch.object(service.store, "list_visual_observation_vector_sources", side_effect=AssertionError),
+        patch.object(service.store, "search_visual_observation_vectors", side_effect=AssertionError),
+        patch.object(service.recall, "_build_visual_observations", side_effect=AssertionError),
+        patch.object(service.recall, "_build_visual_daily_digests", side_effect=AssertionError),
+        patch.object(service, "_build_agent_skill_context", return_value=None),
+    ):
+        materials = service._build_pipeline_skill_and_self_activity_materials(
+            state=state, cycle_id="cycle:test", started_at=now, current_input=current,
+            recent_turns=[], trigger_kind="background_thinking", observation_summary=None,
+            capability_request_summary=None, due_periodic_thought_topics=[], ongoing_action_summary=None,
+            capability_decision_view=[], initiative_context=None, workspace_context={"workspace_candidates": pool},
+            model_config=preset, cycle_label="test", time_context=tc,
+        )
+    kwargs = dict(current_input=current, trigger_kind="background_thinking", current_time=now,
+                  time_context=tc, affect_context={}, drive_state_summary=None, workspace_candidate_pool=pool)
+    context = service._build_self_activity_decision_context(**kwargs, **materials)
+    assert context.recall_pack["visual_observations"] == []
+    assert context.recall_pack["visual_daily_digests"] == []
+    assert "recent_observation_dates" not in context.time_context["temporal_context"]
+    with pytest.raises(ValueError, match="requires isolated recall"):
+        service._build_self_activity_decision_context(**kwargs, recall_pack={"visual_observations": [{}]})
+    materials["self_activity_recall_pack"]["visual_daily_digests"] = [{"local_date": "2026-12-10"}]
+    with pytest.raises(ValueError, match="cannot use visual recall"):
+        service._build_self_activity_decision_context(**kwargs, **materials)
