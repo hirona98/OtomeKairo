@@ -55,10 +55,18 @@ class ServiceInputObservationsMixin:
     def _interpret_observation_inputs(self, *, state: dict[str, Any], acquisition: ObservationAcquisition,
                                       current_input: Any, recent_turns: list[dict[str, Any]],
                                       client_context: dict[str, Any], cycle_id: str | None,
-                                      include_environment: bool = True) -> tuple[ObservationContext, dict[str, Any]]:
-        current_time = self._now_iso()
-        sensor_observations, sensor_reports = self._environment_runtime.snapshot(current_time, expected_config=state["environment_settings"])
-        context = acquisition.freeze(snapshot_at=current_time, sensor_observations=sensor_observations, sensor_reports=sensor_reports)
+                                      reference_time: str, include_environment: bool = True,
+                                      time_context: dict[str, Any] | None = None) -> tuple[ObservationContext, dict[str, Any]]:
+        if time_context is None:
+            time_context = self._build_cycle_time_context(
+                state=state,
+                current_time=reference_time,
+                current_input=current_input,
+                include_person_context=include_environment,
+            )
+        snapshot_at = self._now_iso()
+        sensor_observations, sensor_reports = self._environment_runtime.snapshot(snapshot_at, expected_config=state["environment_settings"])
+        context = acquisition.freeze(snapshot_at=snapshot_at, sensor_observations=sensor_observations, sensor_reports=sensor_reports)
         if not include_environment:
             context = context.isolated_view()
         comparisons = json.loads(context.comparisons_json)
@@ -88,8 +96,8 @@ class ServiceInputObservationsMixin:
             model_config=state["model_presets"][state["selected_model_preset_id"]],
             persona_context=self._build_selected_persona_context(state=state, role="input_interpretation"),
             input_text=current_input.text, current_input=current_input,
-            recent_turns=self._recall_hint_recent_turns(recent_turns), current_time=current_time,
-            observations=context, activity_context=None,
+            recent_turns=self._recall_hint_recent_turns(recent_turns), current_time=reference_time,
+            observations=context, activity_context=None, time_context=time_context,
         )
         context = acquisition.apply(context, result["observation_interpretations"])
         values = {item["observation_ref"]: item for item in result["observation_interpretations"]}
@@ -113,7 +121,7 @@ class ServiceInputObservationsMixin:
                     }
         client_context["observation_signals"] = signals
         for summary in client_context.get("wake_observations", []):
-            self._record_wake_policy_observation_runtime_state(summary=summary, current_time=current_time)
+            self._record_wake_policy_observation_runtime_state(summary=summary, current_time=snapshot_at)
         wake_observations = client_context.get("wake_observations")
         if isinstance(wake_observations, list):
             client_context["visual_observation_signals"] = self._wake_policy_visual_observation_signals(wake_observations)
@@ -168,8 +176,10 @@ class ServiceInputObservationsMixin:
         return [{key: item[key] for key in fields if key in item} for item in value]
 
     def _observation_noop_pipeline(self, *, state, started_at, reason_summary, observations, input_interpretation,
-                                    precomputed_states, client_context, observation_summary, trigger_kind):
+                                    precomputed_states, client_context, observation_summary, trigger_kind, time_context=None):
         result = self._noop_pipeline(state=state, started_at=started_at, reason_summary=reason_summary)
+        if time_context is not None:
+            result["time_context"] = time_context
         result.update(observation_snapshot=observations.to_trace_payload(), recall_hint=input_interpretation["recall_hint"],
                       world_state_trace=precomputed_states[0], foreground_world_state=precomputed_states[1],
                       activity_context=precomputed_states[2], activity_trace=precomputed_states[3],

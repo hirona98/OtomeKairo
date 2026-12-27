@@ -313,6 +313,7 @@ class LLMClient:
         current_time: str,
         observations: ObservationContext | None,
         activity_context: dict[str, Any] | None = None,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         operation = "input_interpretation"
         try:
@@ -356,6 +357,7 @@ class LLMClient:
                 current_time=current_time,
                 observations=observations,
                 activity_context=activity_context,
+                time_context=time_context,
             )
             payload = self._generate_structured_payload(
                 model_config=model_config,

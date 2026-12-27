@@ -5,6 +5,10 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from otomekairo.memory.utils import (
+    format_elapsed_duration_ja,
+    format_relative_age_label,
+    llm_local_date_label,
+    llm_local_datetime_label,
     llm_local_time_text,
     local_datetime,
     local_now,
@@ -35,6 +39,16 @@ from otomekairo.service.input.wake_pipeline import ServiceInputWakePipelineMixin
 from otomekairo.service.input.wake_reference import ServiceInputWakeReferenceMixin
 from otomekairo.service.input.world_state import ServiceInputWorldStateMixin
 from otomekairo.world_state.models import WorldStateTrace
+
+
+RECENT_SESSION_LIMIT = 5
+OBSERVATION_DATE_LIMIT = 7
+
+
+def _record_coverage(items: list, truncated: bool) -> str:
+    if not items:
+        return "no_saved_records"
+    return "older_records_omitted" if truncated else "all_saved_records"
 
 
 class ServiceInputMixin(
@@ -351,16 +365,164 @@ class ServiceInputMixin(
             "failure_reason": None,
         }
 
-    def _build_time_context(self, *, current_time: str) -> dict[str, Any]:
+    def _build_time_context(
+        self,
+        *,
+        current_time: str,
+        temporal_context: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         # タイムスタンプ解析
         current_dt = local_datetime(current_time)
 
         # 結果
-        return {
+        payload: dict[str, Any] = {
             "current_time_text": llm_local_time_text(current_time).replace("\n", " / "),
             "weekday": current_dt.strftime("%A").lower(),
             "part_of_day": self._part_of_day(current_dt.hour),
         }
+        if temporal_context is not None:
+            payload["temporal_context"] = temporal_context
+        return payload
+
+    def _build_cycle_time_context(
+        self,
+        *,
+        state: dict[str, Any],
+        current_time: str,
+        current_input: Any = None,
+        include_person_context: bool = True,
+    ) -> dict[str, Any]:
+        interaction_ref = getattr(current_input, "interaction_ref", None) if current_input is not None else None
+        sender_ref = getattr(current_input, "sender_ref", None) if current_input is not None else None
+        participant_refs = getattr(current_input, "participant_refs", ()) if current_input is not None else ()
+        current_person_ref = (
+            sender_ref
+            if isinstance(sender_ref, str) and sender_ref
+            else participant_refs[0]
+            if participant_refs
+            else None
+        )
+        temporal_context = self._build_temporal_context(
+            state=state,
+            current_time=current_time,
+            interaction_ref=interaction_ref if isinstance(interaction_ref, str) and interaction_ref else None,
+            current_person_ref=current_person_ref,
+            include_person_context=include_person_context,
+        )
+        return self._build_time_context(
+            current_time=current_time,
+            temporal_context=temporal_context,
+        )
+
+    def _build_temporal_context(
+        self,
+        *,
+        state: dict[str, Any],
+        current_time: str,
+        interaction_ref: str | None = None,
+        current_person_ref: str | None = None,
+        include_person_context: bool = True,
+    ) -> dict[str, Any]:
+        # 直近の稼働区間（本体横断）
+        runtime_rows = self.store.list_recent_runtime_sessions(limit=RECENT_SESSION_LIMIT + 1)
+        raw_runtime_sessions = runtime_rows[:RECENT_SESSION_LIMIT]
+        coverage = {
+            "runtime_sessions": _record_coverage(raw_runtime_sessions, len(runtime_rows) > RECENT_SESSION_LIMIT),
+        }
+        recent_runtime_sessions: list[dict[str, Any]] = []
+        for index, session in enumerate(raw_runtime_sessions):
+            started_at = session["started_at"]
+            status = session["status"]
+            end_reference_at = (
+                current_time
+                if status == "active"
+                else session["ended_at"]
+                if status == "ended"
+                else session["last_seen_at"]
+            )
+            entry: dict[str, Any] = {
+                "status": status,
+                "started_time_text": llm_local_datetime_label(started_at),
+                "started_age_label": format_relative_age_label(started_at, current_time),
+                "duration_label": format_elapsed_duration_ja(started_at, end_reference_at),
+            }
+            if status == "ended":
+                entry["ended_time_text"] = llm_local_datetime_label(session["ended_at"])
+                entry["ended_age_label"] = format_relative_age_label(session["ended_at"], current_time)
+                if session.get("end_reason"):
+                    entry["end_reason"] = session["end_reason"]
+            elif status == "interrupted":
+                entry["last_seen_time_text"] = llm_local_datetime_label(session["last_seen_at"])
+                entry["last_seen_age_label"] = format_relative_age_label(session["last_seen_at"], current_time)
+            if index + 1 < len(raw_runtime_sessions):
+                previous = raw_runtime_sessions[index + 1]
+                if previous["status"] == "ended":
+                    entry["gap_from_previous_label"] = format_elapsed_duration_ja(previous["ended_at"], started_at)
+                elif previous["status"] == "interrupted":
+                    entry["since_previous_last_seen_label"] = format_elapsed_duration_ja(
+                        previous["last_seen_at"], started_at,
+                    )
+            recent_runtime_sessions.append(entry)
+
+        temporal_context: dict[str, Any] = {
+            "recent_runtime_sessions": recent_runtime_sessions,
+            "record_coverage": coverage,
+        }
+        if not include_person_context:
+            return temporal_context
+
+        # 対象会話・人物との直近の会話区間
+        memory_set_id = state["selected_memory_set_id"]
+        recent_conversation_sessions: list[dict[str, Any]] = []
+        coverage["conversation_sessions"] = "no_target"
+        if (isinstance(interaction_ref, str) and interaction_ref.strip()) or (
+            isinstance(current_person_ref, str) and current_person_ref.strip()
+        ):
+            selected_preset = state["model_presets"][state["selected_model_preset_id"]]
+            gap_minutes = int(selected_preset["prompt_window"]["recent_turn_minutes"])
+            timeline = self.store.load_conversation_timeline(
+                memory_set_id=memory_set_id,
+                before_iso=current_time,
+                gap_minutes=gap_minutes,
+                interaction_ref=interaction_ref,
+                person_ref=current_person_ref,
+                limit=RECENT_SESSION_LIMIT,
+            )
+            raw_conv_sessions = timeline["sessions"]
+            coverage["conversation_sessions"] = _record_coverage(raw_conv_sessions, timeline["truncated"])
+            temporal_context["latest_contact"] = {
+                key: llm_local_datetime_label(value) for key, value in timeline["latest"].items()
+            }
+            for index, conv in enumerate(raw_conv_sessions):
+                conv_entry: dict[str, Any] = {
+                    "started_time_text": llm_local_datetime_label(conv["started_at"]),
+                    "last_turn_time_text": llm_local_datetime_label(conv["last_turn_at"]),
+                    "last_turn_age_label": format_relative_age_label(conv["last_turn_at"], current_time),
+                    "elapsed_since_last_turn_label": format_elapsed_duration_ja(conv["last_turn_at"], current_time),
+                    "turn_count": conv["turn_count"],
+                    "participation": conv["participation"],
+                }
+                if index + 1 < len(raw_conv_sessions):
+                    previous_conv = raw_conv_sessions[index + 1]
+                    conv_entry["gap_from_previous_label"] = format_elapsed_duration_ja(
+                        previous_conv["last_turn_at"],
+                        conv["started_at"],
+                    )
+                recent_conversation_sessions.append(conv_entry)
+
+        # 視覚観測記録がある直近の日付
+        observation_dates = self.store.list_recent_observation_dates(
+            memory_set_id=memory_set_id,
+            before_iso=current_time,
+            limit=OBSERVATION_DATE_LIMIT + 1,
+        )
+        coverage["observation_dates"] = _record_coverage(observation_dates, len(observation_dates) > OBSERVATION_DATE_LIMIT)
+        temporal_context["recent_conversation_sessions"] = recent_conversation_sessions
+        temporal_context["recent_observation_dates"] = [
+            llm_local_date_label(local_date, current_time=current_time)
+            for local_date in observation_dates[:OBSERVATION_DATE_LIMIT]
+        ]
+        return temporal_context
 
     def _build_affect_context(
         self,

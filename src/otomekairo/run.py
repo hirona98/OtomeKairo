@@ -12,7 +12,9 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
+from otomekairo.data_dir import lock_data_dir
 from otomekairo.http_server import OtomeKairoHttpServer
+from otomekairo.migrations.memory_db import migrate_memory_db_if_needed
 from otomekairo.service.app import OtomeKairoService
 from otomekairo.service.common import configure_debug_log_file, debug_log
 from otomekairo.tls import resolve_or_create_tls_files
@@ -141,6 +143,11 @@ def main() -> None:
     host = os.environ.get("OTOMEKAIRO_HOST", "0.0.0.0")
     port = int(os.environ.get("OTOMEKAIRO_PORT", "55601"))
     root_dir = _resolve_data_dir(base_dir)
+    with lock_data_dir(root_dir):
+        _run_server(base_dir, root_dir, host, port)
+
+
+def _run_server(base_dir: Path, root_dir: Path, host: str, port: int) -> None:
     log_max_bytes = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_MAX_BYTES", str(5 * 1024 * 1024)))
     log_backup_count = int(os.environ.get("OTOMEKAIRO_DEBUG_LOG_BACKUP_COUNT", "3"))
     shutdown_on_stdin_eof = os.environ.get("OTOMEKAIRO_SHUTDOWN_ON_STDIN_EOF") == "1"
@@ -173,9 +180,8 @@ def main() -> None:
     # サービス
     debug_log("Run", f"starting host={host} port={port} data_dir={root_dir}")
     debug_log("Run", f"tls cert={cert_path} key={key_path}")
-    service = OtomeKairoService(root_dir=root_dir)
     try:
-        server = OtomeKairoHttpServer((host, port), service, tls_context=context)
+        server = OtomeKairoHttpServer((host, port), tls_context=context)
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE:
             message = _port_in_use_hint(host, port)
@@ -183,20 +189,31 @@ def main() -> None:
             print(message, file=sys.stderr)
             raise SystemExit(2) from None
         raise
-    # スケジューラー開始
-    service.start_background_memory_postprocess_worker()
-    service.start_background_visual_daily_worker()
-    service.start_background_autonomous_run_scheduler()
-    service.start_background_thinking_scheduler()
-    debug_log("Run", "background workers started")
 
+    with server:
+        migration_result = migrate_memory_db_if_needed(root_dir)
+        if migration_result["migrated"]:
+            debug_log(
+                "Run",
+                f"memory_db migrated from={migration_result['from_version']} to={migration_result['to_version']}",
+            )
+        server.service = OtomeKairoService(root_dir=root_dir)
+        _serve(server, root_dir, shutdown_on_stdin_eof)
+
+
+def _serve(server: OtomeKairoHttpServer, root_dir: Path, shutdown_on_stdin_eof: bool) -> None:
+    service = server.service
+    host, port = server.server_address
     # 起動処理
     shutdown_started = threading.Event()
     serve_started = threading.Event()
+    shutdown_reason: str | None = None
 
     def _trigger_shutdown(reason: str) -> None:
+        nonlocal shutdown_reason
         if shutdown_started.is_set():
             return
+        shutdown_reason = reason
         shutdown_started.set()
         debug_log("Run", f"shutdown requested by {reason}")
 
@@ -222,14 +239,24 @@ def main() -> None:
         for sig in handled_signals
     }
 
-    debug_log("Run", f"listening https://{host}:{port}")
-    if sys.stdout is not None:
-        ui_url = f"https://{_display_url_host(host)}:{port}/ui/"
-        print(
-            f"OtomeKairo listening on https://{host}:{port} | Web UI: {ui_url} | Data: {root_dir} (Ctrl+C to stop)",
-            flush=True,
-        )
     try:
+        # 稼働セッション開始（bind 成功後にのみ開始し、重複起動失敗で既存セッションを壊さない）
+        service.begin_runtime_session()
+
+        # スケジューラー開始
+        service.start_background_memory_postprocess_worker()
+        service.start_background_visual_daily_worker()
+        service.start_background_autonomous_run_scheduler()
+        service.start_background_thinking_scheduler()
+        debug_log("Run", "background workers started")
+
+        debug_log("Run", f"listening https://{host}:{port}")
+        if sys.stdout is not None:
+            ui_url = f"https://{_display_url_host(host)}:{port}/ui/"
+            print(
+                f"OtomeKairo listening on https://{host}:{port} | Web UI: {ui_url} | Data: {root_dir} (Ctrl+C to stop)",
+                flush=True,
+            )
         if shutdown_on_stdin_eof:
             _start_stdin_eof_shutdown_watcher(lambda: _trigger_shutdown("stdin_eof"))
         # ループ
@@ -237,7 +264,13 @@ def main() -> None:
             serve_started.set()
             server.serve_forever()
     except KeyboardInterrupt:
+        if shutdown_reason is None:
+            shutdown_reason = "keyboard_interrupt"
         debug_log("Run", "shutdown requested by keyboard interrupt")
+    except Exception:
+        if shutdown_reason is None:
+            shutdown_reason = "error"
+        raise
     finally:
         for sig, previous_handler in previous_handlers.items():
             signal.signal(sig, previous_handler)
@@ -251,7 +284,7 @@ def main() -> None:
         service.stop_background_autonomous_run_scheduler()
         service.stop_background_visual_daily_worker()
         service.stop_background_memory_postprocess_worker()
-        server.server_close()
+        service.end_runtime_session(reason=shutdown_reason or "normal")
         debug_log("Run", "shutdown complete")
 
 

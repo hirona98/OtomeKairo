@@ -416,6 +416,7 @@ class ServiceSpontaneousWakeMixin:
         # ループ
         while not stop_event.is_set():
             try:
+                self.touch_runtime_session(min_interval_seconds=300.0)
                 state = self.store.read_state()
                 delay_seconds = self._background_thinking_delay_seconds(state=state, current_time=self._now_iso())
                 if delay_seconds > 0:

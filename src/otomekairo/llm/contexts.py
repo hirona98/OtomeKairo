@@ -311,6 +311,7 @@ class DecisionContext:
     disclosure_context: dict[str, Any] | None = None
     observations: ObservationContext | None = None
     self_profile_context: dict[str, Any] | None = None
+    current_time: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -334,6 +335,7 @@ class AutonomousStepContext:
     disclosure_context: dict[str, Any] | None = None
     observations: ObservationContext | None = None
     self_profile_context: dict[str, Any] | None = None
+    current_time: str | None = None
 
     def to_prompt_payload(self) -> dict[str, Any]:
         payload = {

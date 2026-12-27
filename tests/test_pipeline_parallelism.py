@@ -335,6 +335,8 @@ class PipelineParallelismTests(unittest.TestCase):
                 relationship_context={},
                 prediction_error_context={},
                 default_mode_context={},
+                self_activity_recall_pack={},
+                self_activity_recall_hint={},
                 workspace_candidate_pool=workspace_candidates,
                 cycle_label="test-sep",
             )

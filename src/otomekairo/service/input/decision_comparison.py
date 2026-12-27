@@ -219,11 +219,11 @@ class ServiceInputDecisionComparisonMixin:
         if not isinstance(isolated_input, CurrentInput):
             isolated_input = self._self_activity_current_input(current_input, source_workspace)
         recall_hint = kwargs.get("self_activity_recall_hint")
-        if not isinstance(recall_hint, dict):
-            recall_hint = kwargs.get("recall_hint") or {}
         recall_pack = kwargs.get("self_activity_recall_pack")
-        if not isinstance(recall_pack, dict):
-            recall_pack = kwargs.get("recall_pack") or {}
+        if not isinstance(recall_hint, dict) or not isinstance(recall_pack, dict):
+            raise ValueError("Self activity requires isolated recall.")
+        if recall_pack.get("visual_observations") or recall_pack.get("visual_daily_digests"):
+            raise ValueError("Self activity cannot use visual recall.")
         agent_skill_context = kwargs.get("self_activity_agent_skill_context")
         if "self_activity_agent_skill_context" not in kwargs:
             agent_skill_context = kwargs.get("agent_skill_context")
@@ -236,7 +236,8 @@ class ServiceInputDecisionComparisonMixin:
             current_input=isolated_input,
             trigger_kind=kwargs["trigger_kind"],
             recent_turns=[],
-            time_context=kwargs["time_context"],
+            current_time=kwargs.get("current_time"),
+            time_context=self._self_activity_time_context(kwargs["time_context"]),
             affect_context=kwargs["affect_context"],
             drive_state_summary=kwargs["drive_state_summary"],
             foreground_world_state=self._self_activity_world_state(kwargs.get("foreground_world_state")),
@@ -270,6 +271,22 @@ class ServiceInputDecisionComparisonMixin:
             pre_send_check_feedback=kwargs.get("pre_send_check_feedback"),
             comparison_scope="self_activity",
         )
+
+    def _self_activity_time_context(
+        self,
+        time_context: dict[str, Any],
+    ) -> dict[str, Any]:
+        # 自身の活動の隔離比較では人物側の会話区間・観測日付を除外し、自分の稼働区間のみを残す。
+        temporal = time_context.get("temporal_context")
+        if not isinstance(temporal, dict):
+            return dict(time_context)
+        return {
+            **time_context,
+            "temporal_context": {
+                "recent_runtime_sessions": temporal["recent_runtime_sessions"],
+                "record_coverage": {"runtime_sessions": temporal["record_coverage"]["runtime_sessions"]},
+            },
+        }
 
     def _self_activity_world_state(
         self,
@@ -359,6 +376,7 @@ class ServiceInputDecisionComparisonMixin:
             current_input=isolated_input,
             trigger_kind=kwargs["trigger_kind"],
             recent_turns=kwargs["recent_turns"],
+            current_time=kwargs.get("current_time"),
             time_context=kwargs["time_context"],
             affect_context=kwargs["affect_context"],
             drive_state_summary=kwargs["drive_state_summary"],

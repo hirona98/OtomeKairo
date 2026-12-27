@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import queue
 import threading
+import time
 import weakref
 from pathlib import Path
 from typing import Any
@@ -69,6 +70,9 @@ class OtomeKairoService(
         self.evidence = EvidenceResolver(store=self.store)
         self.memory = MemoryConsolidator(store=self.store, llm=self.llm)
         self._runtime_state_lock = threading.RLock()
+        self._runtime_session_lock = threading.Lock()
+        self._runtime_session_id: str | None = None
+        self._runtime_session_last_touched_monotonic: float = 0.0
         self._cycle_coordinator = CycleCoordinator()
         self._wake_execution_lock = threading.Lock()
         self._pending_intent_candidates: list[dict[str, Any]] = []
@@ -120,6 +124,57 @@ class OtomeKairoService(
 
     def close_log_streams(self) -> None:
         self._log_stream_registry.close_all()
+
+    def begin_runtime_session(self) -> dict[str, Any]:
+        with self._runtime_session_lock:
+            if self._runtime_session_id is not None:
+                raise RuntimeError("Runtime session already started.")
+            session = self.store.start_runtime_session(started_at=self._now_iso())
+            self._runtime_session_id = session["session_id"]
+            self._runtime_session_last_touched_monotonic = time.monotonic()
+        debug_log("Service", f"runtime_session started session_id={session['session_id']}")
+        return session
+
+    def touch_runtime_session(self, *, min_interval_seconds: float = 0.0) -> None:
+        now_monotonic = time.monotonic()
+        with self._runtime_session_lock:
+            session_id = self._runtime_session_id
+            if session_id is None:
+                return
+            if (
+                min_interval_seconds > 0.0
+                and (now_monotonic - self._runtime_session_last_touched_monotonic) < min_interval_seconds
+            ):
+                return
+            self.store.touch_runtime_session(session_id=session_id, seen_at=self._now_iso())
+            self._runtime_session_last_touched_monotonic = now_monotonic
+
+    def end_runtime_session(self, *, reason: str | None = None) -> dict[str, Any] | None:
+        with self._runtime_session_lock:
+            session_id = self._runtime_session_id
+            if session_id is None:
+                return None
+            session = self.store.end_runtime_session(
+                session_id=session_id,
+                ended_at=self._now_iso(),
+                end_reason=reason,
+            )
+            self._runtime_session_id = None
+            self._runtime_session_last_touched_monotonic = 0.0
+        debug_log(
+            "Service",
+            f"runtime_session ended session_id={session['session_id']} reason={session['end_reason'] or '-'}",
+        )
+        return session
+
+    def _persist_cycle_records(self, **records: Any) -> None:
+        # 終了・定期更新と直列化し、保存成功時だけスロットルを進める。
+        with self._runtime_session_lock:
+            session_id = self._runtime_session_id
+            touch = (session_id, self._now_iso()) if session_id is not None else None
+            self.store.persist_cycle_records(**records, runtime_touch=touch)
+            if touch is not None:
+                self._runtime_session_last_touched_monotonic = time.monotonic()
 
     def start_background_thinking_scheduler(self) -> None:
         # 既存

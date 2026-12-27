@@ -3,11 +3,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 from otomekairo.memory.drive_state import DRIVE_MAX_ACTIVE, INTEREST_DRIVE_KIND
-from otomekairo.memory.utils import now_iso, stable_json
+from otomekairo.memory.utils import now_iso, parse_iso, stable_json
 from otomekairo.store.affect import StoreAffectMixin
 from otomekairo.store.activity import StoreActivityMixin
 from otomekairo.store.clone import StoreCloneMixin
@@ -19,6 +20,7 @@ from otomekairo.store.identifiers import StoreIdentifierMixin
 from otomekairo.store.memory_links import StoreMemoryLinksMixin
 from otomekairo.store.persons import StorePersonsMixin
 from otomekairo.store.relation_index import StoreRelationIndexMixin
+from otomekairo.store.runtime_sessions import StoreRuntimeSessionMixin
 from otomekairo.store.schema import MEMORY_DB_FILE_NAME, StoreSchemaMixin
 from otomekairo.store.vector import StoreVectorMixin
 from otomekairo.store.visual import StoreVisualMixin
@@ -29,6 +31,7 @@ from otomekairo.store.visual_vector import StoreVisualVectorMixin
 class SQLiteMemoryStore(
     StoreIdentifierMixin,
     StorePersonsMixin,
+    StoreRuntimeSessionMixin,
     StoreCycleMixin,
     StoreEventEvidenceMixin,
     StoreMemoryLinksMixin,
@@ -1086,6 +1089,99 @@ class SQLiteMemoryStore(
                 "created_at": row["created_at"],
             })
         return list(groups.values())
+
+    def load_conversation_timeline(
+        self,
+        *,
+        memory_set_id: str,
+        before_iso: str,
+        gap_minutes: int,
+        interaction_ref: str | None = None,
+        person_ref: str | None = None,
+        limit: int = 5,
+    ) -> dict[str, Any]:
+        if limit <= 0 or gap_minutes <= 0:
+            raise ValueError("limit and gap_minutes must be positive.")
+        if not interaction_ref and not person_ref:
+            raise ValueError("A conversation timeline requires an interaction or person.")
+        before_dt = parse_iso(before_iso)
+        gap_threshold = timedelta(minutes=gap_minutes)
+        clauses = [
+            "memory_set_id = ?",
+            "kind IN ('conversation_input', 'speech')",
+            "text IS NOT NULL",
+        ]
+        params: list[Any] = [memory_set_id]
+        self._append_evidence_scope(clauses, params, person_ref, interaction_ref)
+        query = f"""
+            SELECT created_at, kind, interaction_ref
+            FROM events
+            WHERE {' AND '.join(clauses)}
+            ORDER BY created_at DESC, rowid DESC
+        """
+        sessions: list[dict[str, Any]] = []
+        latest: dict[str, str] = {}
+        previous = None
+        previous_dt = None
+        truncated = False
+        with self._memory_db_read() as conn:
+            for row in conn.execute(query, params):
+                timestamp = row["created_at"]
+                dt = parse_iso(timestamp)
+                if dt >= before_dt:
+                    continue
+                side = "person" if row["kind"] == "conversation_input" else "self"
+                latest.setdefault(side, timestamp)
+                if (previous is None or previous["interaction_ref"] != row["interaction_ref"]
+                        or previous_dt - dt > gap_threshold):
+                    if len(sessions) < limit:
+                        sessions.append({
+                            "started_at": timestamp, "last_turn_at": timestamp,
+                            "turn_count": 1, "participation": f"{side}_only",
+                        })
+                    else:
+                        truncated = True
+                else:
+                    # 新しい順なので、話者が交替したときの新しい側がやり取りの成立時刻。
+                    exchanged = previous["kind"] != row["kind"]
+                    if exchanged:
+                        latest.setdefault("exchange", previous["created_at"])
+                    if not truncated:
+                        session = sessions[-1]
+                        session["started_at"] = timestamp
+                        session["turn_count"] += 1
+                        if exchanged:
+                            session["participation"] = "two_way"
+                # 一方的な発話が一覧を埋めても、最後の相互発話を見失わない。
+                if truncated and "exchange" in latest:
+                    break
+                previous = row
+                previous_dt = dt
+        return {"sessions": sessions, "latest": latest, "truncated": truncated}
+
+    def list_recent_observation_dates(
+        self,
+        *,
+        memory_set_id: str,
+        before_iso: str,
+        limit: int = 7,
+    ) -> list[str]:
+        if limit <= 0:
+            return []
+        with self._memory_db_read() as conn:
+            rows = conn.execute(
+                """
+                SELECT DISTINCT substr(observed_at, 1, 10) AS local_date
+                FROM visual_observation_records
+                WHERE memory_set_id = ?
+                  AND observed_at < ?
+                  AND retention_status != 'excluded'
+                ORDER BY local_date DESC
+                LIMIT ?
+                """,
+                (memory_set_id, before_iso, limit),
+            ).fetchall()
+        return [str(row["local_date"]) for row in rows if row["local_date"]]
 
     def load_conversation_history(
         self,

@@ -419,8 +419,8 @@ class WakeInterventionLoadTests(unittest.TestCase):
                     "kind": "periodic_thought_topic",
                 }
             ],
-            recall_hint={},
-            recall_pack={},
+            self_activity_recall_hint={},
+            self_activity_recall_pack={},
             reference_context=None,
             pre_send_check_feedback=None,
         )
@@ -445,8 +445,8 @@ class WakeInterventionLoadTests(unittest.TestCase):
             prediction_error_context=None,
             default_mode_context=None,
             workspace_candidate_pool=[],
-            recall_hint={},
-            recall_pack={},
+            self_activity_recall_hint={},
+            self_activity_recall_pack={},
             reference_context=None,
             pre_send_check_feedback=None,
         )
@@ -1207,6 +1207,7 @@ class WakeInterventionLoadTests(unittest.TestCase):
         self.assertEqual(len(service.recall_calls), 1)
         self.assertEqual(service.recall_calls[0]["current_input"].text, SELF_ACTIVITY_PERIODIC_THOUGHT_TOPIC_INPUT_TEXT)
         self.assertEqual(service.recall_calls[0]["current_visual_observations"], [])
+        self.assertFalse(service.recall_calls[0]["include_visual_recall"])
         self.assertEqual(service.recall_calls[0]["recent_turns"], [])
         self.assertEqual(len(service.skill_calls), 1)
         self.assertEqual(service.skill_calls[0]["current_input"].text, SELF_ACTIVITY_PERIODIC_THOUGHT_TOPIC_INPUT_TEXT)

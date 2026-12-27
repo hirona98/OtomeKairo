@@ -6,7 +6,12 @@ from typing import Any
 from otomekairo.llm.client import LLMContractError, LLMError
 from otomekairo.llm.contexts import PersonaContext
 from otomekairo.llm.contracts import RECALL_PACK_SECTION_NAMES
-from otomekairo.memory.utils import memory_claim_context, normalized_text_list
+from otomekairo.memory.utils import (
+    format_relative_age_label,
+    llm_local_time_text,
+    memory_claim_context,
+    normalized_text_list,
+)
 from otomekairo.recall.association import ACTIVE_MEMORY_STATUSES
 
 
@@ -127,6 +132,8 @@ class RecallSelectionMixin:
         conflicts: list[dict[str, Any]],
         model_config: dict[str, Any],
         persona_context: PersonaContext,
+        current_time: str | None = None,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # 初期状態
         trace = self._empty_recall_pack_selection()
@@ -149,6 +156,8 @@ class RecallSelectionMixin:
                 candidate_sections=candidate_sections,
                 conflicts=conflicts,
                 persona_context=persona_context,
+                current_time=current_time,
+                time_context=time_context,
             )
         except (KeyError, TypeError, ValueError) as exc:
             trace["result_status"] = "failed"
@@ -223,6 +232,8 @@ class RecallSelectionMixin:
         candidate_sections: dict[str, list[dict[str, Any]]],
         conflicts: list[dict[str, Any]],
         persona_context: PersonaContext,
+        current_time: str | None = None,
+        time_context: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         # section 群
         source_sections: list[dict[str, Any]] = []
@@ -237,6 +248,7 @@ class RecallSelectionMixin:
                         self._recall_pack_selection_candidate_source_item(
                             candidate_ref=f"candidate:{section_name}:{index}",
                             item=item,
+                            current_time=current_time,
                         )
                         for index, item in enumerate(items, start=1)
                     ],
@@ -253,7 +265,15 @@ class RecallSelectionMixin:
         ]
 
         # 結果
-        return {
+        selection_time_context: dict[str, Any] | None = None
+        if isinstance(time_context, dict) and time_context:
+            selection_time_context = time_context
+        elif isinstance(current_time, str) and current_time.strip():
+            selection_time_context = {
+                "current_time_text": llm_local_time_text(current_time).replace("\n", " / "),
+            }
+
+        payload: dict[str, Any] = {
             "persona_context": persona_context.to_prompt_payload(),
             "augmented_query_text": augmented_query_text.strip(),
             "current_person_ref": current_person_ref,
@@ -265,12 +285,16 @@ class RecallSelectionMixin:
             "candidate_sections": source_sections,
             "conflicts": source_conflicts,
         }
+        if selection_time_context is not None:
+            payload["time_context"] = selection_time_context
+        return payload
 
     def _recall_pack_selection_candidate_source_item(
         self,
         *,
         candidate_ref: str,
         item: dict[str, Any],
+        current_time: str | None = None,
     ) -> dict[str, Any]:
         # 共通項目
         payload = {
@@ -289,10 +313,15 @@ class RecallSelectionMixin:
                 "target_ref": item.get("relation_target_ref"),
                 "predicate": item.get("relation_predicate"),
             }
+        has_current_time = isinstance(current_time, str) and bool(current_time.strip())
 
         # 記憶単位
         if item["source_kind"] == "memory_unit":
             payload.update(memory_claim_context(item))
+            if has_current_time:
+                ref_time = item.get("last_confirmed_at") or item.get("formed_at")
+                if isinstance(ref_time, str) and ref_time.strip():
+                    payload["age_label"] = format_relative_age_label(ref_time, current_time)
             if isinstance(item.get("memory_link_summary"), dict):
                 payload["memory_link_summary"] = item["memory_link_summary"]
             return payload
@@ -302,6 +331,8 @@ class RecallSelectionMixin:
             payload["primary_scope_type"] = item["primary_scope_type"]
             payload["primary_scope_key"] = item["primary_scope_key"]
             payload["formed_at"] = item["formed_at"]
+            if has_current_time and isinstance(item.get("formed_at"), str) and item["formed_at"].strip():
+                payload["age_label"] = format_relative_age_label(item["formed_at"], current_time)
             payload["open_loops"] = item.get("open_loops", [])
             if item.get("outcome_text") is not None:
                 payload["outcome_text"] = item["outcome_text"]

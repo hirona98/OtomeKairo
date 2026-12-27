@@ -1392,6 +1392,7 @@ class ServiceAutonomousRunMixin:
                     observations = acquisition.freeze(snapshot_at=current_time, sensor_observations=(), sensor_reports=())
                 else:
                     observations, _ = self._interpret_observation_inputs(
+                        reference_time=current_time,
                         state=state, acquisition=acquisition, current_input=current_input, recent_turns=recent_turns,
                         client_context={}, cycle_id=self._autonomous_run_event_cycle_id(run),
                     )
@@ -1879,6 +1880,7 @@ class ServiceAutonomousRunMixin:
                 capability_request_summary=capability_request_summary,
             )
             observations, _ = self._interpret_observation_inputs(
+                reference_time=started_at,
                 state=state, acquisition=acquisition, current_input=current_input, recent_turns=[],
                 client_context=client_context, cycle_id=self._autonomous_run_event_cycle_id(run),
             )
@@ -2752,7 +2754,7 @@ class ServiceAutonomousRunMixin:
             },
         }
         try:
-            self.store.persist_cycle_records(
+            self._persist_cycle_records(
                 events=[],
                 retrieval_run=retrieval_run,
                 cycle_summary=cycle_summary,

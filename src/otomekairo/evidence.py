@@ -721,8 +721,8 @@ class EvidenceResolver:
         canonical_time = llm_local_time_text(record["created_at"]).replace("現在時刻:", "記録日時:").replace("\n", " / ")
         label = "最初" if boundary == "first" else "最新"
         return (
-            f"対象範囲で{label}の会話が起きた日時は boundary_at={record['created_at']}、{canonical_time} である。"
-            "境界日時への回答はこの発生日時を使う。event.text はその会話で話された内容であり、"
+            f"対象範囲で{label}のイベントの発生日時は boundary_at={record['created_at']}、{canonical_time} である。"
+            "個々の発話の境界日時にはこの時刻を使う。双方のやり取りの成立は別に確認する。event.text は当時の内容であり、"
             "本文にある『前回』『昨日』などの日時は、その会話の中で言及した別の出来事として区別する。"
         )
 

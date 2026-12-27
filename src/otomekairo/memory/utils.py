@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import hashlib
 import json
 from typing import Any
@@ -120,14 +120,73 @@ def display_local_iso(value: str) -> str:
     return local_datetime(value).isoformat()
 
 
+WEEKDAYS_JA = ("月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日")
+
+
+def _format_local_datetime_label(local_time: datetime) -> str:
+    return (
+        f"{local_time.year}年{local_time.month}月{local_time.day}日 "
+        f"{WEEKDAYS_JA[local_time.weekday()]} "
+        f"{local_time.hour}時{local_time.minute:02d}分{local_time.second:02d}秒"
+    )
+
+
+def llm_local_datetime_label(value: str) -> str:
+    # LLM 向けに生活ローカル日時を自然文へ整形する。
+    return _format_local_datetime_label(local_datetime(value))
+
+
+def llm_local_date_label(local_date: str, *, current_time: str) -> str:
+    # ローカル日付（YYYY-MM-DD）を現在日付からの相対表現付きで整形する。
+    target_date = date.fromisoformat(local_date)
+    current_date = local_datetime(current_time).date()
+    diff_days = (current_date - target_date).days
+    base = f"{target_date.year}年{target_date.month}月{target_date.day}日"
+    if diff_days == 0:
+        return f"{base}（今日）"
+    if diff_days == 1:
+        return f"{base}（昨日）"
+    if diff_days > 1:
+        return f"{base}（{diff_days}日前）"
+    if diff_days == -1:
+        return f"{base}（明日）"
+    return f"{base}（{-diff_days}日後）"
+
+
+def format_elapsed_duration_ja(older_iso: str, newer_iso: str) -> str:
+    # 2 つの offset 付き timestamp 間の経過長さを生活表現へ整形する。
+    seconds = max(0, int((parse_iso(newer_iso) - parse_iso(older_iso)).total_seconds()))
+    if seconds < 60:
+        return "1分未満"
+    if seconds < 3600:
+        return f"{seconds // 60}分間"
+    if seconds < 86400:
+        return f"約{(seconds + 1800) // 3600}時間"
+    return f"約{(seconds + 43200) // 86400}日"
+
+
+def format_relative_age_label(older_iso: str, newer_iso: str) -> str:
+    # 基準時刻（newer_iso）から見た過去時刻（older_iso）の相対経過ラベルを返す。
+    seconds = max(0, int((parse_iso(newer_iso) - parse_iso(older_iso)).total_seconds()))
+    if seconds < 90:
+        return "直前"
+    minutes = seconds // 60
+    if minutes < 60:
+        return f"{minutes}分前"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}時間前"
+    # 「何日前」は観測日一覧と同じ生活暦で数える。期間の概算は別に扱う。
+    days = (local_datetime(newer_iso).date() - local_datetime(older_iso).date()).days
+    return f"{days}日前"
+
+
 def llm_local_time_text(value: str) -> str:
     # LLM には ISO timestamp ではなく生活文脈の自然文を渡す。
     local_time = local_datetime(value)
-    weekdays = ("月曜日", "火曜日", "水曜日", "木曜日", "金曜日", "土曜日", "日曜日")
     timezone_label = _local_timezone_label(local_time)
     return (
-        f"現在時刻: {local_time.year}年{local_time.month}月{local_time.day}日 "
-        f"{weekdays[local_time.weekday()]} {local_time.hour}時{local_time.minute:02d}分{local_time.second:02d}秒\n"
+        f"現在時刻: {_format_local_datetime_label(local_time)}\n"
         f"生活タイムゾーン: {timezone_label}"
     )
 

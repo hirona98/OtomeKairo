@@ -77,7 +77,7 @@ class EvaluationRegressionTests(unittest.TestCase):
                 complete.return_value = json.dumps(input_payload(observations=[{
                     "observation_ref": acquisition.images[0].observation_id, **visual_result,
                 }]))
-                self.service._interpret_observation_inputs(state=self.state, acquisition=acquisition,
+                self.service._interpret_observation_inputs(reference_time=NOW, state=self.state, acquisition=acquisition,
                     current_input=current_input, recent_turns=[], client_context={}, cycle_id="cycle:test-camera")
             complete.assert_called_once()
             stored = self.service.store.list_recent_visual_observation_records(memory_set_id=self.memory_set_id)

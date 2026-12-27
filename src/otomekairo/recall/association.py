@@ -24,10 +24,13 @@ class RecallAssociationMixin:
         state: dict[str, Any],
         cycle_id: str,
         current_visual_observations: list[dict[str, Any]],
+        include_visual_recall: bool,
         input_text: str,
         recall_hint: dict[str, Any],
         scope_context: dict[str, list[tuple[str, str]]],
     ) -> dict[str, Any]:
+        if not include_visual_recall and current_visual_observations:
+            raise ValueError("Isolated recall cannot use visual observations.")
         # クエリ仕様群
         query_specs = self._association_query_specs(input_text, recall_hint, current_visual_observations)
         if not query_specs:
@@ -41,6 +44,7 @@ class RecallAssociationMixin:
         visual_index_sync, query_embeddings = self._embed_association_inputs(
             state=state, cycle_id=cycle_id,
             query_texts=[spec["text"] for spec in query_specs],
+            include_visual_recall=include_visual_recall,
         )
 
         # 候補状態
@@ -51,17 +55,18 @@ class RecallAssociationMixin:
 
         # クエリループ
         for spec, query_embedding in zip(query_specs, query_embeddings, strict=True):
-            for hit in self._search_visual_observation_vectors(
-                memory_set_id=state["selected_memory_set_id"], cycle_id=cycle_id,
-                query_embedding=query_embedding, embedding_dimension=embedding_dimension, limit=32,
-            ):
-                if hit["record"]["cycle_id"] == cycle_id:
-                    continue
-                visual_id = hit["record"]["visual_observation_id"]
-                hit = {**hit, "query_priority": 0 if spec["kind"] == "visual" else 1}
-                previous = visual_hits.get(visual_id)
-                if previous is None or (hit["query_priority"], hit["distance"]) < (previous["query_priority"], previous["distance"]):
-                    visual_hits[visual_id] = hit
+            if include_visual_recall:
+                for hit in self._search_visual_observation_vectors(
+                    memory_set_id=state["selected_memory_set_id"], cycle_id=cycle_id,
+                    query_embedding=query_embedding, embedding_dimension=embedding_dimension, limit=32,
+                ):
+                    if hit["record"]["cycle_id"] == cycle_id:
+                        continue
+                    visual_id = hit["record"]["visual_observation_id"]
+                    hit = {**hit, "query_priority": 0 if spec["kind"] == "visual" else 1}
+                    previous = visual_hits.get(visual_id)
+                    if previous is None or (hit["query_priority"], hit["distance"]) < (previous["query_priority"], previous["distance"]):
+                        visual_hits[visual_id] = hit
 
             # memory hit群
             memory_hits = self.store.search_memory_unit_vector_entries(

@@ -12,7 +12,7 @@ from otomekairo.service.common import debug_log
 
 # 定数
 MEMORY_DB_FILE_NAME = "memory.db"
-CURRENT_MEMORY_DB_VERSION = 19
+CURRENT_MEMORY_DB_VERSION = 20
 SUPPORTED_MEMORY_DB_VERSIONS = {0, CURRENT_MEMORY_DB_VERSION}
 
 
@@ -181,6 +181,23 @@ class StoreSchemaMixin:
 
             CREATE INDEX IF NOT EXISTS idx_person_external_identities_person_ref
             ON person_external_identities(person_ref);
+
+            CREATE TABLE IF NOT EXISTS runtime_sessions (
+                session_id TEXT PRIMARY KEY,
+                started_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                ended_at TEXT,
+                end_reason TEXT,
+                status TEXT NOT NULL CHECK (status IN ('active', 'ended', 'interrupted')),
+                CHECK (
+                    (status = 'ended' AND ended_at IS NOT NULL)
+                    OR
+                    (status IN ('active', 'interrupted') AND ended_at IS NULL)
+                )
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_runtime_sessions_started_at
+            ON runtime_sessions(started_at);
 
             CREATE TABLE IF NOT EXISTS events (
                 event_id TEXT PRIMARY KEY,

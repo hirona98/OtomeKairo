@@ -30,6 +30,7 @@ class _WakeApi(ServiceSpontaneousMixin):
 class _WakePipeline(ServiceInputWakePipelineMixin, ServiceSpontaneousWakeMixin):
     def __init__(self):
         self._build_current_input = Mock()
+        self._build_cycle_time_context = Mock(return_value={"current_time_text": "起床時刻"})
         self._interpret_observation_inputs = Mock(return_value=(None, {}))
         self._refresh_observation_states = Mock(return_value=None)
         self._run_input_pipeline = Mock(return_value={"decision": {"kind": "noop"}})
@@ -106,6 +107,8 @@ def test_message_enters_judgment_without_pending_or_initiative_gate():
     assert input_text.endswith(message)
     assert "Codex" in input_text
     assert call["input_text"] == input_text
+    assert call["time_context"] is service._interpret_observation_inputs.call_args.kwargs["time_context"]
+    assert service._interpret_observation_inputs.call_args.kwargs["reference_time"] == call["started_at"]
     assert call["reference_context"] is reference
     assert call["is_api_request"] is True
     assert pipeline["decision"]["kind"] == "noop"

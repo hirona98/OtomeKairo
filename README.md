@@ -44,6 +44,7 @@ VSCode の F5 も起動前に同じ系統の準備を行うが、既に入って
   3. Windows 側で `wsl --shutdown`（PC 再起動より軽い）
 
 データはデフォルトで `var/otomekairo/` に保存する。
+同時に複数のサーバーを動かす場合は、ポートと `OTOMEKAIRO_DATA_DIR` の両方を分ける。稼働中に `server.lock` を削除すると排他が効かなくなるため、ファイルは終了後もそのまま残す。
 デバッグログは `var/otomekairo/server.log` に保存する。
 標準出力（journalctl）の最小レベルは既定で `WARNING`（`OTOMEKAIRO_DEBUG_LOG_MIN_LEVEL` で変更）。`server.log` と `logs/stream` は全レベルを残す。
 ログは既定で 5MiB を超えるとローテーションし、`server.log` 本体と 3 世代を合わせて最大約 20MiB 保持する。
@@ -185,9 +186,10 @@ connector と watcher を有効にする前に、ブラウザ UI、CocoroConsole
 設定定義の意味は `docs/` を正とする。
 API key は設定値として扱い、コード、ログ、サンプルへ書かない。
 
-デスクトップ取得方針を共通設定へ分離した設定DB形式は version 21 とする。
-現行形式と異なる `config.db` と `memory.db` は起動時に拒否する。旧DBは別名で保管し、新しいDBを初期化する。設定DBが旧形式の場合は、新しい `config.db` へ設定し直す。
-記憶DBの現行versionは18である。内部IDの仕様は [記憶データモデル](docs/design/memory/データモデル.md#内部識別子) を参照する。記憶DBだけを切り替える場合、現行の `config.db` は維持する。
+## データベースの更新
+
+更新時は旧サーバーを終了してから新しいサーバーを起動する。記憶DBの対応バージョンと起動時の自動移行条件は [記憶データモデル](docs/design/memory/データモデル.md#起動と記憶dbのバージョン) を参照する。
+未対応の旧形式で起動を拒否された場合は旧DBを別名で保管し、新しいDBを初期化する。記憶DBだけを切り替える場合は現行の `config.db` を維持する。設定DBが旧形式の場合は新しい `config.db` へ設定し直す。
 
 ## 検証
 
