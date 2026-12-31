@@ -54,7 +54,7 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0005", ATTRS{seria
 
 ## OtomeKairoの登録と起動
 
-新規設定DBはPico sourceと監視設定を既定で持つため、監視設定の手動作成は不要である。既定定義と数値は[観測入力API](../../docs/design/api/観測入力.md#環境センサーWatcher設定)を正とする。測定を始めるときはWeb UIの「接続」→「センサ」で「センサー全体を使用する」と、使う項目の「測定値を使用する」をONにする。設置場所や取得・分類の条件を変える場合は保存済み設定を編集する。
+新規設定DBはPico sourceと監視設定を既定で持つため、監視設定の手動作成は不要である。既定定義と数値は[観測入力API](../../docs/design/api/観測入力.md#環境センサーwatcher設定)を正とする。測定を始めるときはWeb UIの「接続」→「センサ」で「センサー全体を使用する」と、使う項目の「測定値を使用する」をONにする。設置場所や取得・分類の条件を変える場合は保存済み設定を編集する。
 
 ```bash
 ./scripts/ensure_editable_install.sh connectors/pico_environment/.venv connectors/pico_environment otomekairo_pico_environment_connector
@@ -79,7 +79,7 @@ USB切断や不正な応答は有効な全channelの失敗を報告する。機�
 
 PC側producerは各channelの比較時間に必要な短い測定履歴と、その直前の1点だけをprocess-localに保持する。履歴を永続保存せず、比較期間を過ぎた古い点は取り除く。分類と比較値のwireは[観測入力API](../../docs/design/api/観測入力.md)、LLMとの意味境界は[測定上の変化情報](../../docs/design/runtime/周辺環境.md#測定上の変化情報)を正とする。
 
-分類と通知設定はsourceの`watcher`を正とする。field・初期値・runtime config取得の契約は[観測入力APIのWatcher設定](../../docs/design/api/観測入力.md#環境センサーWatcher設定)を参照する。
+分類と通知設定はsourceの`watcher`を正とする。field・初期値・runtime config取得の契約は[観測入力APIのWatcher設定](../../docs/design/api/観測入力.md#環境センサーwatcher設定)を参照する。
 
 項目ごとの`comparison_interval_seconds`に従い、「現在から指定秒数前」に最も近い過去の測定を比較元にする。同じ距離なら古い側を選ぶ。例えば取得間隔10秒・比較時間300秒なら、原則5分前の値との差を毎回求める。指定期間分の測定履歴がそろうまでは`initial`とする。期間がそろった後は取得周期のずれを含め、指定時点の前後にある測定から最も近いものを選び、値の補間は行わない。比較時刻はmonotonic clockで測り、実際の比較元の値・差・経過秒数を`change`へ添える。
 

@@ -50,7 +50,7 @@ flowchart LR
 | デスクトップ画面取得 | 要求を出す | `vision.capture` を実行 | しない |
 | VRM / モーション / 表示位置 | 端末設定として保持 | 編集・配送 | 実行時に適用 |
 
-設定編集の分担（Web UI と Console）は [../api/README.md](../api/README.md) の「ブラウザUI配信面」を正とする。
+Web UI が編集対象の端末を選ぶ方法と Console が端末設定を保存する手順は [CocoroConsole端末設定](../api/状態と設定.md#cocoroconsole端末設定) に、Web UI 専用の通信経路と認可は [ブラウザ UI 配信面](../api/README.md#ブラウザ-ui-配信面) に定める。
 
 ## 通信の全体像
 
